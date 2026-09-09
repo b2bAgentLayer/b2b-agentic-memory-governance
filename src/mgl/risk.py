@@ -1,0 +1,91 @@
+"""M2/M3/M4 - Temporal Risk Score computation.
+
+Implements, verbatim, the formula from the project report (Section 3.4.1):
+
+    R(m,t) = w1*S(m,t) + w2*A(m,t) + w3*F(m,t) + w4*D(m,t) + w5*X(m,t)
+
+    S(m,t) = S0(m) * mu(max over obligations[severity * I(t < expiry)])
+    A(m,t) = exp(-lambda_r * (t - t_last_access))          lambda_r = ln2/half_life
+    F(m,t) = log(1 + n) / log(1 + n_max)
+    D(m,t) = min(1, (1-delta)*mean(sims_above_theta) + delta*max(sims_above_theta))
+    X(m,t) = min(1, sum(beta(boundary) * exp(-lambda_x * (t - t_event))))
+
+A floor (`_SENSITIVITY_FLOOR`) is applied so an expired obligation reduces
+but never fully eliminates sensitivity - "personal data stays personal
+data after an NDA lapses" (report, Section 3.4.1).
+"""
+from __future__ import annotations
+
+import math
+import time
+
+from .config import settings
+from .models import MemoryRecord, Obligation
+
+_SENSITIVITY_FLOOR = 0.15
+
+
+def obligation_modulated_sensitivity(base_sensitivity: float, obligations: list[Obligation], at: float | None = None) -> float:
+    """mu(...): 1.0 while any obligation is still active, decaying to a
+    floor (never zero) once all obligations have expired."""
+    at = at if at is not None else time.time()
+    if not obligations:
+        return base_sensitivity
+    mu = 1.0 if any(o.active(at) for o in obligations) else _SENSITIVITY_FLOOR
+    return base_sensitivity * mu
+
+
+def _lambda_from_half_life(half_life_days: float) -> float:
+    return math.log(2) / max(half_life_days, 1e-6)
+
+
+def recency_score(last_accessed_at: float, at: float | None = None) -> float:
+    at = at if at is not None else time.time()
+    days_elapsed = max(0.0, (at - last_accessed_at) / 86400)
+    lam = _lambda_from_half_life(settings.recency_half_life_days)
+    return math.exp(-lam * days_elapsed)
+
+
+def frequency_score(access_count: int, n_max: int) -> float:
+    n_max = max(n_max, 1)
+    return math.log(1 + access_count) / math.log(1 + n_max)
+
+
+def drift_score(similarities_above_threshold: list[float]) -> float:
+    if not similarities_above_threshold:
+        return 0.0
+    mean_sim = sum(similarities_above_threshold) / len(similarities_above_threshold)
+    max_sim = max(similarities_above_threshold)
+    delta = settings.drift_blend_delta
+    return min(1.0, (1 - delta) * mean_sim + delta * max_sim)
+
+
+def exposure_score(exposure_events: list[tuple[float, float]], at: float | None = None) -> float:
+    """exposure_events: list of (beta_weight, event_timestamp)."""
+    at = at if at is not None else time.time()
+    lam = _lambda_from_half_life(settings.exposure_half_life_days)
+    total = sum(beta * math.exp(-lam * max(0.0, (at - ts) / 86400)) for beta, ts in exposure_events)
+    return min(1.0, total)
+
+
+def temporal_risk_score(
+    record: MemoryRecord,
+    n_max: int,
+    similarities_above_threshold: list[float],
+    at: float | None = None,
+) -> float:
+    at = at if at is not None else time.time()
+    s = obligation_modulated_sensitivity(record.base_sensitivity, record.obligations, at)
+    a = recency_score(record.last_accessed_at, at)
+    f = frequency_score(record.access_count, n_max)
+    d = drift_score(similarities_above_threshold)
+    x = exposure_score(record.exposure_events, at)
+
+    r = (
+        settings.w_sensitivity * s
+        + settings.w_recency * a
+        + settings.w_frequency * f
+        + settings.w_drift * d
+        + settings.w_exposure * x
+    )
+    return max(0.0, min(1.0, r))
