@@ -41,6 +41,34 @@ def test_active_obligation_keeps_full_sensitivity():
     assert full == 0.9
 
 
+def test_lower_severity_active_obligation_scales_below_full_severity():
+    """Regression test: an active obligation used to force mu=1.0
+    regardless of its severity, so a business-confidential obligation
+    (0.8) got treated identically to a live credential leak (1.0). Now
+    severity must actually differentiate them."""
+    now = time.time()
+    low = Obligation(kind="business_confidential", severity=0.8, expires_at=now + 999_999)
+    high = Obligation(kind="credential_or_pii", severity=1.0, expires_at=None)
+    low_result = risk.obligation_modulated_sensitivity(0.9, [low], at=now)
+    high_result = risk.obligation_modulated_sensitivity(0.9, [high], at=now)
+    assert low_result < high_result == 0.9
+
+
+def test_max_over_active_obligations_ignores_expired_higher_severity():
+    """An expired severity-1.0 obligation must not out-rank a currently
+    active severity-0.8 one - only active obligations should count."""
+    now = time.time()
+    obligations = [
+        Obligation(kind="credential_or_pii", severity=1.0, expires_at=now - 1),  # expired
+        Obligation(kind="business_confidential", severity=0.8, expires_at=now + 999_999),  # active
+    ]
+    result = risk.obligation_modulated_sensitivity(0.9, obligations, at=now)
+    only_low_active = risk.obligation_modulated_sensitivity(
+        0.9, [Obligation(kind="business_confidential", severity=0.8, expires_at=now + 999_999)], at=now
+    )
+    assert result == only_low_active
+
+
 def test_temporal_risk_score_in_bounds():
     now = time.time()
     record = MemoryRecord(

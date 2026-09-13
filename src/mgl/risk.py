@@ -26,12 +26,17 @@ _SENSITIVITY_FLOOR = 0.15
 
 
 def obligation_modulated_sensitivity(base_sensitivity: float, obligations: list[Obligation], at: float | None = None) -> float:
-    """mu(...): 1.0 while any obligation is still active, decaying to a
-    floor (never zero) once all obligations have expired."""
+    """mu(max over obligations[severity * I(t < expiry)]): governed by the
+    highest severity among currently-active obligations - a severity-1.0
+    obligation (e.g. a live credential/PII instrument) keeps mu at exactly
+    1.0, a lower-severity one (e.g. business-confidential) only partially
+    raises mu, and once none are active mu decays to a floor (never zero -
+    "personal data stays personal data after an NDA lapses")."""
     at = at if at is not None else time.time()
     if not obligations:
         return base_sensitivity
-    mu = 1.0 if any(o.active(at) for o in obligations) else _SENSITIVITY_FLOOR
+    active_severity = max((o.severity for o in obligations if o.active(at)), default=0.0)
+    mu = _SENSITIVITY_FLOOR + (1 - _SENSITIVITY_FLOOR) * active_severity
     return base_sensitivity * mu
 
 
