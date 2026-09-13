@@ -70,7 +70,10 @@ under every condition including C0, and your headline multi-tenant metric
 measures nothing. Use **one collection with tenant as metadata**, enforce
 scope in the governance layer, and make crossings possible-but-scored. That
 way C0 can leak, and your control has something to demonstrate. The
-`allow_cross_tenant` flag in `layer.py` exists for exactly this.
+`bypass_tenant_filter` flag on `governance.read_memory` exists for exactly
+this. **Resolved as planned:** one Chroma collection, tenant/role/purpose as
+metadata, scope enforced in `governance.py` — see `demo.py` section 4 for the
+cross-tenant leak-and-log demonstration this decision was made to enable.
 
 **2. Build framework-agnostic; add LangGraph last.**
 Your contribution sits between the agent and the store, so it should not care
@@ -89,12 +92,31 @@ in, that entire code path is untested. `all-mpnet-base-v2` is the right size —
 you embed every write against the tenant store, so per-write cost has to stay
 below the agent's own inference cost or nobody would deploy it.
 
+**Resolved:** shipped with `all-MiniLM-L6-v2` by default (`sentence-transformers`,
+swappable via `MGL_EMBEDDING_MODEL`) — smaller than `all-mpnet-base-v2` for
+install-speed reasons, with the drift similarity threshold θ recalibrated down
+(0.45 instead of the report's 0.72) to match this model's lower absolute
+similarity range. See README's "Known MVP simplifications". Revisit both the
+model and θ once there's a real corpus to characterize the similarity
+distribution against, per the risk register below.
+
 **4. Decide how obligations combine.**
 Currently `S` takes the max over active obligations. Run the demo: DEAL_OPEN
 lapses at day 61 and nothing happens, because MNDA still dominates. That may be
 correct — strictest instrument governs — but it means Obligation Release Recall
 only ever measures the *last* obligation to expire, which will quietly halve
 your ORR numbers. Pick max or a decaying blend, justify it in §3.4.1.
+
+**Resolved:** implemented as `mu = floor + (1 - floor) * max(severity of every
+currently-active obligation)` in `risk.obligation_modulated_sensitivity` — max
+over active obligations' *severity*, not a binary "any active" flag. A live
+severity-1.0 obligation (credential/PII) keeps mu at exactly 1.0; a
+lower-severity one (e.g. business-confidential, 0.8) only partially raises it.
+This was a genuine bug fix, not just a design pick: the first implementation
+computed mu as a binary "is any obligation active" check that silently ignored
+each `Obligation.severity` value entirely, so severity was dead code until
+this was caught and fixed. The ORR concern above still stands as written —
+worth checking against the real obligation corpus once it exists.
 
 **5. Everything LLM-driven gets temperature 0, a content-hash cache, and a
 logged model version.** The summarize action and the informativeness judge are
@@ -126,7 +148,8 @@ commit, because retrofitting it means re-running experiments.
 *Exit criteria:* a record can be written, scored, sanitized, stored, retrieved,
 and its full decision history replayed from the audit log alone. ChromaDB
 behind the `VectorStore` interface. Real sentence-transformer embeddings in.
-`demo_deal_lifecycle.py` shows `D` moving.
+`demo.py` shows `D` moving. **Status: done** — see the module-name mapping
+under "What's in this folder" below for where each piece actually landed.
 
 ### Phase 2 — Risk pipeline for real (weeks 3–6)
 
@@ -135,6 +158,14 @@ detector rather than a PII filter, and it is the only thing separating you from
 condition C1). M2 with all five terms. M3 drift with ANN top-k rather than a
 full scan. M4 boundary monitor. M10 triggers: on retrieval, on write, on
 obligation expiry, on nightly sweep.
+
+**Status:** M1 (all three tiers), M2 (all five terms), M3's ANN top-k bound
+(`store.all_similarities`, capped at `MGL_DRIFT_TOP_K`, default 10 — was a
+full scan until this was wired up), and M4 are all shipped. **M10 is only
+partially done** — on-retrieval and on-write triggers exist, but there is no
+obligation-expiry or nightly-sweep trigger yet: a record that's never read or
+drift-linked again never gets its obligation expiry reflected in its risk
+score. This is the next concrete gap to close, not a re-litigated decision.
 
 *Exit criteria:* detector scored against annotated spans, precision and recall
 reported. Drift detector fires on hand-built linkage pairs. Sweep runs over
@@ -247,43 +278,62 @@ Do not cut: the corpus, the ablation validation of `U`, or reproducibility.
 ## Starting today
 
 ```bash
-cd mgl-project
-python3 demo_deal_lifecycle.py     # runs with zero dependencies
+python .venv/Scripts/python.exe demo.py     # from the repo root; see README setup
 ```
 
-Read the trace, then read the two diagnostics underneath it. Both are real
-findings about your design that the demo surfaced in one run, and both need a
-decision from you before Phase 2.
+Read the trace. Section 3 (backward drift propagation) and section 7 (final
+state of every record) are the same "two diagnostics" this section originally
+pointed at — read them before touching Phase 2 work.
 
 Then, in order:
 
-1. `git init`, push, add `requirements.txt` with pinned versions.
+1. ~~`git init`, push, add `requirements.txt` with pinned versions.~~ **Done.**
 2. Run the four Phase 0 checks. Timebox to three days. Report to your guide
-   with a written scope decision on the adversary.
-3. Swap `hash_embed` for `sentence-transformers`. One function, and it turns
-   `D` from untested code into working code.
-4. Put ChromaDB behind `VectorStore`. Three methods.
+   with a written scope decision on the adversary. **Still open** — this is a
+   scope decision for the team, not something resolvable in code.
+3. ~~Swap `hash_embed` for `sentence-transformers`.~~ **Done** — see
+   `config.py`'s `MGL_EMBEDDING_MODEL` (defaults to `all-MiniLM-L6-v2`).
+4. ~~Put ChromaDB behind `VectorStore`.~~ **Done** — `store.py`.
 5. Write ten drift pairs by hand — not two hundred, ten. You will discover
    what makes a good one, and the definition you converge on determines the
-   corpus schema for the other 190.
+   corpus schema for the other 190. **Still open — this is the real next
+   step.** `MGL_DRIFT_SIM_THRESHOLD` (θ) is currently 0.45, recalibrated from
+   the report's 0.72 only by eyeballing a couple of similarity scores, not by
+   characterizing a real distribution — exactly what step 5 exists to fix.
 
-Step 5 is the one people skip. It is the most valuable day in the whole plan.
+Step 5 is the one people skip. It is the most valuable day in the whole plan,
+and it is still not done.
 
 ---
 
 ## What's in this folder
 
+The module names below are the original Phase-0 sketch. The actual Phase 1
+skeleton that got built renamed a few of them along the way — mapping kept
+here so this plan still reads correctly against the real repo:
+
+| Sketched here | Actually shipped as | Notes |
+|---|---|---|
+| `detect.py` | `sensitivity.py` | M1 — all three tiers implemented (Presidio + spaCy NER + regex + semantic-exemplar similarity), not just the regex tier |
+| `actions.py` | `decision.py` + `sanitize.py` | M5/M7 (decision) split from M8 (executor) |
+| `audit.py` | `db.py` | M9 — append-only `audit_log` table, plus the SQLite record store |
+| `layer.py` | `governance.py` | the facade: `write_memory`, `read_memory` |
+| `demo_deal_lifecycle.py` | `demo.py` | at repo root, not under `src/mgl/` |
+
 ```
-mgl/
-  models.py     data model — freeze this early, everything depends on it
-  config.py     every tunable parameter from Table 3.2, in one place
-  risk.py       M2 — the five TRS components as pure functions of (record, t)
-  detect.py     M1 — regex tier working, NER and semantic tiers stubbed
-  utility.py    M6 — three proxies plus a placeholder confidence bound
-  actions.py    M7/M8 — quadrant policy, type-preserving masking
-  audit.py      M9 — append-only SQLite, no UPDATE or DELETE anywhere
-  layer.py      the facade: governed_write, governed_read, drift, sweep
-demo_deal_lifecycle.py   reproduces Figure 3.3 and diagnoses itself
+src/mgl/
+  models.py       data model — see "Six decisions to lock" below for what changed after freezing
+  config.py       every tunable parameter, in one place (env-overridable)
+  risk.py         M2/M3/M4 — the five TRS components as pure functions of (record, t)
+  sensitivity.py  M1 — Presidio + spaCy NER + regex + semantic-exemplar similarity
+  utility.py      M6 — three proxies (rescaled for zero-access records, see README)
+  decision.py     M5/M7 — threshold gate + quadrant action-selection policy
+  sanitize.py     M8 — mask / summarize / encrypt / delete executor
+  db.py           M9 — SQLite record store + append-only audit_log
+  governance.py   the facade: write_memory, read_memory, drift propagation
+src/agent/graph.py   LangGraph adapter (falls back to a plain function pipeline)
+src/api/main.py      FastAPI surface
+demo.py              end-to-end walkthrough, run from the repo root
 ```
 
 Risk components are pure functions of `(record, t)` on purpose: it means you

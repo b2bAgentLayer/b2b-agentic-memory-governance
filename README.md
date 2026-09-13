@@ -102,20 +102,53 @@ requiring the heavier ML dependencies to be downloaded.
   embedding uniqueness, a length/density heuristic) instead of the
   report's LLM-judged informativeness rubric with confidence intervals —
   kept swappable in `utility.py` so an LLM-judge scorer can be dropped in.
-- **DELETE is disallowed at write time** (`decision.select_action(...,
-  allow_delete=False)` in `governance.write_memory`). A brand-new record's
-  retrieval-frequency utility term is necessarily 0 (nothing's been
-  retrieved yet), which would otherwise bias every first write toward
-  looking low-utility regardless of actual content. This is the report's
-  own confidence-bound principle applied literally: low-confidence utility
-  estimates should route to a reversible action. DELETE only becomes
+- **Zero-access utility is rescaled, not capped.** `retrieval_utility(0,
+  n_max)` is always exactly 0 for a record that's never been read — never
+  a low signal, no signal at all. Leaving that term's weight (0.4) in the
+  denominator regardless would silently cap every zero-access record's
+  utility at `w_uniq + w_inf = 0.6`, making the high-utility MASK/ENCRYPT
+  quadrant (`>= 0.6`) almost unreachable for any first write no matter how
+  unique or informative the content actually is. `utility_score` now
+  redistributes that weight over uniqueness and informativeness when
+  `access_count == 0`, instead of letting it act as dead weight.
+- **DELETE requires real access history**, both at write time and during
+  backward drift propagation (`decision.select_action(..., allow_delete=
+  access_count > 0)` in `governance.write_memory` and
+  `governance._propagate_drift`). A record's retrieval-frequency utility
+  term is necessarily 0 until it's actually been read at least once, which
+  would otherwise bias any zero-access record toward looking low-utility
+  regardless of actual content — this is the report's own confidence-bound
+  principle applied literally: low-confidence utility estimates should
+  route to a reversible action (SUMMARIZE) instead. DELETE only becomes
   reachable once a record has had a chance to accumulate real usage
-  signal — i.e. via drift propagation or a later periodic re-evaluation.
-- **Drift recomputation on read** re-embeds a record's *current* (possibly
-  already-sanitized) content rather than caching the original embedding,
-  since only the sanitized text is persisted. Noted as an approximation;
-  a production version would keep the original embedding as a separate,
-  access-controlled field.
+  signal, whether via a legitimate read or a later periodic re-evaluation.
+- **MASK vs. ENCRYPT considers *why* content is sensitive, not just where.**
+  `governance._is_diffuse` routes to ENCRYPT (not MASK) whenever
+  `sensitivity.detect()`'s `semantic_dominant` flag is set — i.e.
+  sensitivity was driven by contextual meaning rather than an identifiable
+  span — in addition to the original span-coverage heuristic. Without
+  this, a record flagged sensitive mainly by meaning but containing only a
+  small, incidental span (e.g. a stray `DATE_TIME`) could be routed to
+  MASK, which redacts that span and leaves the actually-sensitive wording
+  untouched and stored in plain text.
+- **Obligation-modulated sensitivity uses max-active-severity, not a binary
+  flag.** `risk.obligation_modulated_sensitivity` computes `mu = floor +
+  (1 - floor) * max(severity of every currently-active obligation)`, so a
+  live severity-1.0 obligation (credential/PII) keeps mu at exactly 1.0
+  while a lower-severity one (e.g. business-confidential, 0.8) only
+  partially raises it — matching the module's own documented formula
+  (`mu(max over obligations[severity * I(t < expiry)])`) rather than
+  treating "any obligation active" as equivalent regardless of type.
+- **Drift recomputation** (`governance._recompute_drift_sims`, shared by
+  `read_memory` and backward drift propagation) re-embeds a record's
+  *current* (possibly already-sanitized) content rather than caching the
+  original embedding, since only the sanitized text is persisted. Noted as
+  an approximation; a production version would keep the original
+  embedding as a separate, access-controlled field. It's also ANN-bounded
+  to the `MGL_DRIFT_TOP_K` nearest neighbors (default 10) rather than a
+  full collection scan — per the project's build roadmap, this is the
+  intended trade-off for M3 at real corpus scale, not a stopgap; revisit
+  the value once there's a real corpus to characterize it against.
 - **spaCy** defaults to `en_core_web_sm` (fast, small download) rather
   than the report's `en_core_web_trf`; swap via `MGL_SPACY_MODEL` in `.env`.
 - **Sentence-Transformer** defaults to `all-MiniLM-L6-v2` rather than the
