@@ -99,3 +99,45 @@ def test_propagate_drift_recomputes_from_full_neighbor_set(tmp_path, monkeypatch
 
     assert sorted(captured["sims"]) == [0.5, 0.9]
     governance.get_db.cache_clear()
+
+
+def test_propagate_drift_disallows_delete_for_never_read_records(tmp_path, monkeypatch):
+    """A record swept into propagation before it has ever been read has
+    the same zero-signal utility problem write_memory already guards
+    against with allow_delete=False - propagation must apply the same
+    guard until the record has real usage history (access_count > 0)."""
+    from mgl import decision, governance
+    from mgl.config import settings
+    from mgl.models import MemoryRecord, SanitizationAction
+
+    monkeypatch.setattr(settings, "sqlite_path", str(tmp_path / "mgl.sqlite3"))
+    governance.get_db.cache_clear()
+
+    monkeypatch.setattr(governance, "_recompute_drift_sims", lambda record: [0.9])
+    monkeypatch.setattr(decision, "needs_review", lambda r: True)
+
+    captured: list[bool] = []
+    original_select_action = decision.select_action
+
+    def spy(risk_score, utility_score, is_diffuse, allow_delete=True):
+        captured.append(allow_delete)
+        return original_select_action(risk_score, utility_score, is_diffuse, allow_delete=allow_delete)
+
+    monkeypatch.setattr(decision, "select_action", spy)
+
+    never_read = MemoryRecord(
+        tenant_id="t1", content="never read yet", base_sensitivity=0.1,
+        access_count=0, action=SanitizationAction.NONE,
+    )
+    already_read = MemoryRecord(
+        tenant_id="t1", content="already read before", base_sensitivity=0.1,
+        access_count=3, action=SanitizationAction.NONE,
+    )
+    governance.get_db().upsert_record(never_read)
+    governance.get_db().upsert_record(already_read)
+
+    governance._propagate_drift("new-id-a", [{"id": never_read.id, "similarity": 0.9}], "t1")
+    governance._propagate_drift("new-id-b", [{"id": already_read.id, "similarity": 0.9}], "t1")
+
+    assert captured == [False, True]
+    governance.get_db.cache_clear()

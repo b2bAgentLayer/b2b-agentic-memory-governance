@@ -161,7 +161,11 @@ def _propagate_drift(new_record_id: str, linked: list[dict], tenant_id: str) -> 
             old_sens = sensitivity.detect(pre_sanitize_text)
             u = utility_mod.utility_score(old.access_count, n_max, link["similarity"], pre_sanitize_text)
             diffuse = _is_diffuse(pre_sanitize_text, old_sens.spans, old_sens.semantic_dominant)
-            action = decision.select_action(new_r, u, diffuse)
+            # Same reasoning as write_memory's allow_delete=False: a record
+            # that has never actually been read has no real usage signal
+            # backing its utility estimate, regardless of how that estimate
+            # was computed - DELETE shouldn't be trusted on it yet.
+            action = decision.select_action(new_r, u, diffuse, allow_delete=old.access_count > 0)
             sanitized = sanitize.apply(action, pre_sanitize_text, old_sens.spans, old_sens.semantic_dominant)
             old.utility_score = u
             old.action = action

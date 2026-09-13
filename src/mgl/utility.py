@@ -42,7 +42,19 @@ def utility_score(
     max_similarity_to_store: float,
     text: str,
 ) -> float:
-    u_ret = retrieval_utility(access_count, n_max)
     u_uniq = uniqueness_utility(max_similarity_to_store)
     u_inf = informativeness_utility(text)
+
+    if access_count == 0:
+        # retrieval_utility(0, n_max) is always exactly 0 - it isn't a low
+        # signal, it's no signal (the record has never been read). Leaving
+        # its weight (_ALPHA) in the denominator would silently cap every
+        # brand-new record's utility at _BETA + _GAMMA = 0.6, making the
+        # high-utility quadrant (>= 0.6) almost unreachable at write time
+        # regardless of how unique or informative the content actually is.
+        # Redistribute that weight over the two proxies that do carry
+        # signal instead of letting it act as dead weight.
+        return max(0.0, min(1.0, (_BETA * u_uniq + _GAMMA * u_inf) / (_BETA + _GAMMA)))
+
+    u_ret = retrieval_utility(access_count, n_max)
     return max(0.0, min(1.0, _ALPHA * u_ret + _BETA * u_uniq + _GAMMA * u_inf))
