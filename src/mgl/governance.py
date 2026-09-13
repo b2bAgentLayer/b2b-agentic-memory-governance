@@ -51,7 +51,15 @@ class RetrievedMemory:
     cross_boundary: bool
 
 
-def _is_diffuse(text: str, spans: list) -> bool:
+def _is_diffuse(text: str, spans: list, semantic_dominant: bool = False) -> bool:
+    """True when masking spans alone would not address why this record is
+    sensitive: either there's nothing to mask, or the semantic/contextual
+    signal drove the sensitivity score at least as much as any span did (in
+    which case an isolated, possibly low-severity span - e.g. a stray
+    DATE_TIME - is not what's actually confidential; ENCRYPT, not MASK, is
+    the correct action)."""
+    if semantic_dominant:
+        return True
     if not spans:
         return True
     covered = sum(s.end - s.start for s in spans)
@@ -85,7 +93,7 @@ def write_memory(text: str, tenant_id: str = "default", role: str = "default", p
     if decision.needs_review(r):
         max_sim = max(sims, default=0.0)
         u = utility_mod.utility_score(0, n_max, max_sim, text)
-        diffuse = _is_diffuse(text, sens.spans)
+        diffuse = _is_diffuse(text, sens.spans, sens.semantic_dominant)
         action = decision.select_action(r, u, diffuse, allow_delete=False)
     else:
         u = utility_mod.utility_score(0, n_max, max((n["similarity"] for n in linked), default=0.0), text)
@@ -94,7 +102,7 @@ def write_memory(text: str, tenant_id: str = "default", role: str = "default", p
     record.utility_score = u
     record.action = action
 
-    sanitized = sanitize.apply(action, text, sens.spans)
+    sanitized = sanitize.apply(action, text, sens.spans, sens.semantic_dominant)
 
     if sanitized is None:  # DELETE
         db.log_audit(
@@ -137,11 +145,11 @@ def _propagate_drift(new_record_id: str, linked: list[dict], tenant_id: str) -> 
 
         if decision.needs_review(new_r) and old.action == SanitizationAction.NONE:
             pre_sanitize_text = old.content
-            spans = sensitivity.detect(pre_sanitize_text).spans
+            old_sens = sensitivity.detect(pre_sanitize_text)
             u = utility_mod.utility_score(old.access_count, n_max, link["similarity"], pre_sanitize_text)
-            diffuse = _is_diffuse(pre_sanitize_text, spans)
+            diffuse = _is_diffuse(pre_sanitize_text, old_sens.spans, old_sens.semantic_dominant)
             action = decision.select_action(new_r, u, diffuse)
-            sanitized = sanitize.apply(action, pre_sanitize_text, spans)
+            sanitized = sanitize.apply(action, pre_sanitize_text, old_sens.spans, old_sens.semantic_dominant)
             old.utility_score = u
             old.action = action
 

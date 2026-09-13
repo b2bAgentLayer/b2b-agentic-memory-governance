@@ -71,6 +71,13 @@ class SensitivityResult:
     score: float
     spans: list[SensitivitySpan]
     obligations: list[Obligation]
+    # True when the semantic/contextual signal (resemblance to the
+    # confidentiality exemplars) drove the score at least as much as any
+    # detected entity span did - meaning masking the spans alone does not
+    # address why this content was flagged sensitive (e.g. a note that's
+    # sensitive by overall meaning but only contains an incidental,
+    # low-severity span like a DATE_TIME).
+    semantic_dominant: bool = False
 
 
 @lru_cache(maxsize=1)
@@ -201,6 +208,7 @@ def detect(text: str, default_obligation_days: float = 365) -> SensitivityResult
     semantic = _semantic_score(text)
     score = max(entity_score, semantic)
     score = min(1.0, score)
+    semantic_dominant = semantic >= entity_score
 
     obligations: list[Obligation] = []
     if score > 0.0:
@@ -222,4 +230,6 @@ def detect(text: str, default_obligation_days: float = 365) -> SensitivityResult
                 )
             )
 
-    return SensitivityResult(score=score, spans=spans, obligations=obligations)
+    return SensitivityResult(
+        score=score, spans=spans, obligations=obligations, semantic_dominant=semantic_dominant
+    )
