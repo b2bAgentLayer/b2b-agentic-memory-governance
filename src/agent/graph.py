@@ -47,13 +47,10 @@ def _do_store(state: AgentState) -> AgentState:
     result = governance.write_memory(
         state["message"], state["tenant_id"], state["role"], state["purpose"]
     )
-    state["response"] = (
-        f"Got it, I'll remember that. (risk={result.risk_score:.2f}, "
-        f"action={result.action}"
-        + (f", {len(result.propagated_updates)} related memor"
-           f"{'y' if len(result.propagated_updates) == 1 else 'ies'} re-evaluated" if result.propagated_updates else "")
-        + ")"
-    )
+    state["response"] = "Got it, I'll remember that."
+    if result.propagated_updates:
+        n = len(result.propagated_updates)
+        state["response"] += f" ({n} related memor{'y' if n == 1 else 'ies'} re-evaluated)"
     state["meta"] = {
         "record_id": result.record_id,
         "risk_score": result.risk_score,

@@ -60,6 +60,12 @@ def mask(text: str, spans: list[SensitivitySpan]) -> str:
     return out
 
 
+_NO_SPANS_REDACTION_NOTICE = (
+    "[Summary withheld: content flagged as sensitive by contextual "
+    "resemblance, not an identifiable span; original wording not retained.]"
+)
+
+
 def summarize(text: str) -> str:
     return llm.summarize(text)
 
@@ -71,7 +77,26 @@ def apply(action: SanitizationAction, text: str, spans: list[SensitivitySpan]) -
     if action == SanitizationAction.MASK:
         return mask(text, spans)
     if action == SanitizationAction.SUMMARIZE:
-        return summarize(text)
+        if spans:
+            # Mask sensitive spans before summarizing: the offline
+            # extractive fallback (first N sentences) is a no-op on short,
+            # single-sentence notes, which would otherwise leave raw
+            # secrets untouched even though the record is labeled
+            # "summarize".
+            return summarize(mask(text, spans))
+        # No identifiable spans: sensitivity here came from the semantic/
+        # contextual signal (sensitivity._semantic_score comparing against
+        # confidentiality exemplars), not a specific substring - there is
+        # nothing to mask, and the whole text is what's being judged
+        # sensitive. If the summarizer (LLM or offline fallback) fails to
+        # actually change the wording - which the offline extractive
+        # fallback does verbatim on short text - passing it through would
+        # silently leak the exact content that got flagged. Only trust a
+        # summary that's genuinely different; otherwise redact generically.
+        result = summarize(text)
+        if result.strip() == text.strip():
+            return _NO_SPANS_REDACTION_NOTICE
+        return result
     if action == SanitizationAction.ENCRYPT:
         return encrypt(text)
     if action == SanitizationAction.DELETE:

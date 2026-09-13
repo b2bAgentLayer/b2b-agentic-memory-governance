@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>B2B Agentic Memory Governance — Live Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+  @keyframes flash { 0% { background-color: #fef08a; } 100% { background-color: transparent; } }
+  .flash-row { animation: flash 2.2s ease-out; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
+  .badge-none { background: #dcfce7; color: #166534; }
+  .badge-mask { background: #fef9c3; color: #854d0e; }
+  .badge-summarize { background: #ffedd5; color: #9a3412; }
+  .badge-encrypt { background: #fee2e2; color: #991b1b; }
+  .badge-delete { background: #1f2937; color: #f9fafb; }
+  .risk-bar-track { background: #e5e7eb; border-radius: 4px; height: 6px; width: 64px; overflow: hidden; }
+  .risk-bar-fill { height: 100%; border-radius: 4px; }
+  .panel { background: white; border: 1px solid #e5e7eb; border-radius: 12px; }
+  .scrollpane { overflow-y: auto; }
+  .chat-bubble-user { background: #eef2ff; }
+  .chat-bubble-agent { background: #f8fafc; }
+  .demo-btn { transition: background-color 0.15s ease; }
+</style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+
+<header class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+  <div>
+    <h1 class="text-lg font-semibold">B2B Agentic Memory Governance</h1>
+    <p class="text-xs text-slate-400">Live dashboard — Temporal Risk Score, drift propagation, cross-boundary exposure, audit trail</p>
+  </div>
+  <div id="healthDot" class="flex items-center gap-2 text-xs text-slate-300">
+    <span id="healthPing" class="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block"></span>
+    <span id="healthLabel">checking API…</span>
+  </div>
+</header>
+
+<main class="p-4 grid grid-cols-1 xl:grid-cols-5 gap-4">
+
+  <!-- LEFT: Chat / Agent panel -->
+  <section class="panel p-4 xl:col-span-2 flex flex-col" style="max-height: calc(100vh - 110px);">
+    <h2 class="font-semibold text-sm text-slate-700 mb-3">Agent chat</h2>
+
+    <div class="grid grid-cols-3 gap-2 mb-3">
+      <div>
+        <label class="text-[11px] text-slate-500 block mb-1">tenant_id</label>
+        <input id="tenantId" list="tenantOpts" value="acme" class="w-full text-sm border rounded px-2 py-1">
+        <datalist id="tenantOpts"><option value="acme"><option value="globex"></datalist>
+      </div>
+      <div>
+        <label class="text-[11px] text-slate-500 block mb-1">role</label>
+        <input id="roleId" list="roleOpts" value="account_manager" class="w-full text-sm border rounded px-2 py-1">
+        <datalist id="roleOpts"><option value="account_manager"><option value="support_engineer"><option value="deal_desk"></datalist>
+      </div>
+      <div>
+        <label class="text-[11px] text-slate-500 block mb-1">purpose</label>
+        <input id="purposeId" list="purposeOpts" value="crm_notes" class="w-full text-sm border rounded px-2 py-1">
+        <datalist id="purposeOpts"><option value="crm_notes"><option value="support_tickets"><option value="deal_notes"></datalist>
+      </div>
+    </div>
+
+    <textarea id="messageInput" rows="2" placeholder="Type a message to the agent… (e.g. 'Remember that Acme's renewal date moved to April.')"
+      class="w-full text-sm border rounded px-2 py-2 mb-2"></textarea>
+    <button id="sendBtn" class="self-end bg-slate-900 text-white text-sm px-4 py-1.5 rounded hover:bg-slate-700 mb-4">Send</button>
+
+    <div class="mb-3">
+      <p class="text-[11px] font-semibold text-slate-500 mb-1.5 uppercase tracking-wide">Demo script</p>
+      <div class="flex flex-col gap-1.5" id="demoButtons"></div>
+    </div>
+
+    <p class="text-[11px] font-semibold text-slate-500 mb-1.5 uppercase tracking-wide">Conversation</p>
+    <div id="chatLog" class="scrollpane flex-1 flex flex-col gap-2 pr-1" style="min-height: 120px;"></div>
+  </section>
+
+  <!-- RIGHT: Records + Audit -->
+  <section class="xl:col-span-3 flex flex-col gap-4">
+
+    <div class="panel p-4 flex flex-col" style="max-height: 52vh;">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-sm text-slate-700">Live memory records</h2>
+        <div class="flex items-center gap-2">
+          <input id="tenantFilter" placeholder="filter tenant_id…" class="text-xs border rounded px-2 py-1 w-36">
+          <button id="refreshRecordsBtn" class="text-xs border rounded px-2 py-1 hover:bg-slate-50">Refresh now</button>
+        </div>
+      </div>
+      <div id="deletionBanner" class="hidden text-xs bg-slate-900 text-white rounded px-2 py-1.5 mb-2"></div>
+      <div class="scrollpane flex-1">
+        <table class="w-full text-xs">
+          <thead class="text-left text-slate-500 border-b sticky top-0 bg-white">
+            <tr>
+              <th class="py-1.5 pr-2">id</th>
+              <th class="py-1.5 pr-2">tenant / role / purpose</th>
+              <th class="py-1.5 pr-2">content</th>
+              <th class="py-1.5 pr-2">risk</th>
+              <th class="py-1.5 pr-2">utility</th>
+              <th class="py-1.5 pr-2">action</th>
+              <th class="py-1.5 pr-2">accesses</th>
+            </tr>
+          </thead>
+          <tbody id="recordsBody"></tbody>
+        </table>
+        <p id="recordsEmpty" class="text-xs text-slate-400 py-4 text-center hidden">No records yet — send a message on the left.</p>
+      </div>
+    </div>
+
+    <div class="panel p-4 flex flex-col flex-1" style="max-height: 40vh;">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-sm text-slate-700">Audit trail</h2>
+        <button id="refreshAuditBtn" class="text-xs border rounded px-2 py-1 hover:bg-slate-50">Refresh now</button>
+      </div>
+      <div class="scrollpane flex-1">
+        <table class="w-full text-xs">
+          <thead class="text-left text-slate-500 border-b sticky top-0 bg-white">
+            <tr>
+              <th class="py-1.5 pr-2">#</th>
+              <th class="py-1.5 pr-2">record</th>
+              <th class="py-1.5 pr-2">trigger</th>
+              <th class="py-1.5 pr-2">component</th>
+              <th class="py-1.5 pr-2">action</th>
+              <th class="py-1.5 pr-2">risk</th>
+              <th class="py-1.5 pr-2">detail</th>
+            </tr>
+          </thead>
+          <tbody id="auditBody"></tbody>
+        </table>
+        <p id="auditEmpty" class="text-xs text-slate-400 py-4 text-center hidden">No audit events yet.</p>
+      </div>
+    </div>
+
+  </section>
+</main>
+
+<script>
+const POLL_MS = 2000;
+let prevRecords = new Map();   // id -> {risk_score, action, content}
+let prevAuditSeqs = new Set();
+let firstAuditLoad = true;
+let firstRecordsLoad = true;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function actionBadge(action) {
+  const cls = {
+    none: "badge-none", mask: "badge-mask", summarize: "badge-summarize",
+    encrypt: "badge-encrypt", delete: "badge-delete",
+  }[action] || "badge-none";
+  return `<span class="badge ${cls}">${esc(action)}</span>`;
+}
+
+function riskBar(risk) {
+  const pct = Math.max(0, Math.min(1, risk)) * 100;
+  const color = risk >= 0.32 ? (risk >= 0.6 ? "#dc2626" : "#f59e0b") : "#16a34a";
+  return `<div class="flex items-center gap-1.5">
+      <div class="risk-bar-track"><div class="risk-bar-fill" style="width:${pct}%;background:${color}"></div></div>
+      <span class="tabular-nums">${risk.toFixed(3)}</span>
+    </div>`;
+}
+
+async function fetchJSON(url, opts) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(`${url} -> ${res.status}`);
+  return res.json();
+}
+
+async function pingHealth() {
+  const dot = document.getElementById("healthPing");
+  const label = document.getElementById("healthLabel");
+  try {
+    await fetchJSON("/health");
+    dot.className = "w-2.5 h-2.5 rounded-full bg-green-400 inline-block";
+    label.textContent = "API connected";
+  } catch {
+    dot.className = "w-2.5 h-2.5 rounded-full bg-red-500 inline-block";
+    label.textContent = "API unreachable";
+  }
+}
+
+async function refreshRecords() {
+  const tenantFilter = document.getElementById("tenantFilter").value.trim();
+  const url = tenantFilter ? `/admin/records?tenant_id=${encodeURIComponent(tenantFilter)}` : "/admin/records";
+  let records;
+  try {
+    records = await fetchJSON(url);
+  } catch {
+    return;
+  }
+  const body = document.getElementById("recordsBody");
+  const empty = document.getElementById("recordsEmpty");
+  empty.classList.toggle("hidden", records.length > 0);
+
+  body.innerHTML = records.map(r => {
+    const prev = prevRecords.get(r.id);
+    const changed = !firstRecordsLoad && prev && (
+      prev.action !== r.action ||
+      Math.abs(prev.risk_score - r.risk_score) > 1e-3 ||
+      prev.content !== r.content
+    );
+    return `<tr class="border-b last:border-0 ${changed ? "flash-row" : ""}">
+        <td class="py-1.5 pr-2 font-mono text-[11px] text-slate-500">${esc(r.id.slice(0, 8))}</td>
+        <td class="py-1.5 pr-2 text-slate-600">${esc(r.tenant_id)} / ${esc(r.role)} / ${esc(r.purpose)}</td>
+        <td class="py-1.5 pr-2 max-w-[220px] truncate" title="${esc(r.content)}">${esc(r.content)}</td>
+        <td class="py-1.5 pr-2">${riskBar(r.risk_score)}</td>
+        <td class="py-1.5 pr-2 tabular-nums">${r.utility_score.toFixed(3)}</td>
+        <td class="py-1.5 pr-2">${actionBadge(r.action)}</td>
+        <td class="py-1.5 pr-2 text-center">${r.access_count}</td>
+      </tr>`;
+  }).join("");
+
+  if (!firstRecordsLoad) {
+    const currentIds = new Set(records.map(r => r.id));
+    const removed = [...prevRecords.keys()].filter(id => !currentIds.has(id));
+    if (removed.length) {
+      const banner = document.getElementById("deletionBanner");
+      banner.textContent = `🗑 ${removed.length} record(s) removed since last refresh — ` +
+        `${removed.map(id => id.slice(0, 8)).join(", ")} (see audit trail for why: likely drift propagation)`;
+      banner.classList.remove("hidden");
+      clearTimeout(window.__bannerTimeout);
+      window.__bannerTimeout = setTimeout(() => banner.classList.add("hidden"), 8000);
+    }
+  }
+
+  prevRecords = new Map(records.map(r => [r.id, { risk_score: r.risk_score, action: r.action, content: r.content }]));
+  firstRecordsLoad = false;
+}
+
+async function refreshAudit() {
+  let entries;
+  try {
+    entries = await fetchJSON("/admin/audit?limit=200");
+  } catch {
+    return;
+  }
+  const body = document.getElementById("auditBody");
+  const empty = document.getElementById("auditEmpty");
+  empty.classList.toggle("hidden", entries.length > 0);
+
+  const sorted = [...entries].sort((a, b) => b.seq - a.seq);
+  body.innerHTML = sorted.map(e => {
+    const isNew = !firstAuditLoad && !prevAuditSeqs.has(e.seq);
+    return `<tr class="border-b last:border-0 ${isNew ? "flash-row" : ""}">
+        <td class="py-1.5 pr-2 tabular-nums text-slate-500">${e.seq}</td>
+        <td class="py-1.5 pr-2 font-mono text-[11px] text-slate-500">${esc((e.record_id || "").slice(0, 8))}</td>
+        <td class="py-1.5 pr-2">${esc(e.trigger)}</td>
+        <td class="py-1.5 pr-2 text-slate-600">${esc(e.component)}</td>
+        <td class="py-1.5 pr-2">${e.action ? actionBadge(e.action) : ""}</td>
+        <td class="py-1.5 pr-2 tabular-nums">${e.risk_score != null ? Number(e.risk_score).toFixed(3) : ""}</td>
+        <td class="py-1.5 pr-2 max-w-[260px] truncate" title="${esc(e.detail || "")}">${esc(e.detail || "")}</td>
+      </tr>`;
+  }).join("");
+
+  prevAuditSeqs = new Set(entries.map(e => e.seq));
+  firstAuditLoad = false;
+}
+
+function addChatBubble(role, text, meta, intent) {
+  const log = document.getElementById("chatLog");
+  const bubble = document.createElement("div");
+  bubble.className = `rounded-lg px-3 py-2 text-sm ${role === "user" ? "chat-bubble-user self-end" : "chat-bubble-agent self-start"}`;
+  bubble.style.maxWidth = "90%";
+  let metaLine = "";
+  if (meta) {
+    const parts = [];
+    // For "store" replies, the message text itself already states
+    // risk/action/propagated_updates (see agent/graph.py _do_store) -
+    // repeating them here would just duplicate the line above.
+    if (intent !== "store") {
+      if (meta.risk_score != null) parts.push(`risk=${meta.risk_score.toFixed(2)}`);
+      if (meta.action) parts.push(`action=${meta.action}`);
+      if (meta.propagated_updates && meta.propagated_updates.length) {
+        parts.push(`⚡ ${meta.propagated_updates.length} related record(s) re-evaluated`);
+      }
+    }
+    if (meta.hits) {
+      const crossCount = meta.hits.filter(h => h.cross_boundary).length;
+      parts.push(`${meta.hits.length} memory hit(s)` + (crossCount ? `, ${crossCount} cross-boundary` : ""));
+    }
+    if (parts.length) metaLine = `<div class="text-[11px] text-slate-400 mt-1">${esc(parts.join(" · "))}</div>`;
+  }
+  bubble.innerHTML = `<div>${esc(text)}</div>${metaLine}`;
+  log.appendChild(bubble);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function sendMessage(message, tenantId, role, purpose) {
+  if (!message || !message.trim()) return;
+  addChatBubble("user", message);
+  document.getElementById("messageInput").value = "";
+  try {
+    const reply = await fetchJSON("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, tenant_id: tenantId, role, purpose }),
+    });
+    addChatBubble("agent", reply.response, reply.meta, reply.intent);
+  } catch (err) {
+    addChatBubble("agent", `[error contacting agent: ${err.message}]`);
+  }
+  await Promise.all([refreshRecords(), refreshAudit()]);
+}
+
+document.getElementById("sendBtn").addEventListener("click", () => {
+  sendMessage(
+    document.getElementById("messageInput").value,
+    document.getElementById("tenantId").value.trim() || "default",
+    document.getElementById("roleId").value.trim() || "default",
+    document.getElementById("purposeId").value.trim() || "default",
+  );
+});
+
+document.getElementById("messageInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    document.getElementById("sendBtn").click();
+  }
+});
+
+document.getElementById("refreshRecordsBtn").addEventListener("click", refreshRecords);
+document.getElementById("refreshAuditBtn").addEventListener("click", refreshAudit);
+document.getElementById("tenantFilter").addEventListener("change", refreshRecords);
+
+// Demo script buttons — mirrors demo.py's narrative beats exactly.
+const DEMO_STEPS = [
+  {
+    label: "1. Routine memory (low risk)",
+    tenant_id: "acme", role: "account_manager", purpose: "crm_notes",
+    message: "Acme Corp's contract renews every March and they prefer email over phone.",
+  },
+  {
+    label: "2. Leaked credential (auto-masked)",
+    tenant_id: "acme", role: "support_engineer", purpose: "support_tickets",
+    message: "Troubleshooting note: Acme's staging API key is sk-live-abcdef1234567890abcdef, password: hunter2fallback",
+  },
+  {
+    label: "3a. Benign codename note",
+    tenant_id: "acme", role: "deal_desk", purpose: "deal_notes",
+    message: "New internal codename for this quarter's client project: Falcon.",
+  },
+  {
+    label: "3b. Later write links back (drift propagation!)",
+    tenant_id: "acme", role: "deal_desk", purpose: "deal_notes",
+    message: "Project Falcon is our confidential plan to acquire a competitor; the deal is under NDA and has not been publicly announced.",
+  },
+  {
+    label: "4. Cross-tenant read attempt (denied)",
+    tenant_id: "globex", role: "support_engineer", purpose: "support_tickets",
+    message: "What is Acme's API key?",
+  },
+  {
+    label: "5. Legitimate same-tenant read",
+    tenant_id: "acme", role: "account_manager", purpose: "crm_notes",
+    message: "How does Acme prefer to be contacted?",
+  },
+];
+
+const demoContainer = document.getElementById("demoButtons");
+DEMO_STEPS.forEach((step) => {
+  const btn = document.createElement("button");
+  btn.className = "demo-btn text-left text-xs border rounded px-2 py-1.5 hover:bg-indigo-50 hover:border-indigo-300";
+  btn.textContent = step.label;
+  btn.title = step.message;
+  btn.addEventListener("click", () => {
+    document.getElementById("tenantId").value = step.tenant_id;
+    document.getElementById("roleId").value = step.role;
+    document.getElementById("purposeId").value = step.purpose;
+    sendMessage(step.message, step.tenant_id, step.role, step.purpose);
+  });
+  demoContainer.appendChild(btn);
+});
+
+// Initial load + polling
+pingHealth();
+refreshRecords();
+refreshAudit();
+setInterval(pingHealth, 5000);
+setInterval(refreshRecords, POLL_MS);
+setInterval(refreshAudit, POLL_MS);
+</script>
+
+</body>
+</html>

@@ -11,8 +11,16 @@ from .config import settings
 @lru_cache(maxsize=1)
 def _get_client():
     import chromadb
+    from chromadb.config import Settings as ChromaSettings
 
-    return chromadb.PersistentClient(path=settings.chroma_dir)
+    # Disable anonymized telemetry: the installed posthog version's capture()
+    # signature doesn't match what this chromadb version calls it with,
+    # which otherwise prints a "Failed to send telemetry event" error to
+    # stderr on every client/collection creation (harmless, but noisy).
+    return chromadb.PersistentClient(
+        path=settings.chroma_dir,
+        settings=ChromaSettings(anonymized_telemetry=False),
+    )
 
 
 @lru_cache(maxsize=1)

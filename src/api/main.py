@@ -4,13 +4,25 @@ Run with:  uvicorn api.main:app --reload --app-dir src
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from agent.graph import run_agent
 from mgl import governance
 
 app = FastAPI(title="B2B Agentic Memory Governance", version="0.1.0")
+
+_STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
+
+
+@app.get("/")
+def dashboard() -> FileResponse:
+    return FileResponse(_STATIC_DIR / "index.html")
 
 
 class ChatRequest(BaseModel):
