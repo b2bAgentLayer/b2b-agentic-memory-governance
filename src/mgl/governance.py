@@ -71,6 +71,19 @@ def _drift_links(embedding, tenant_id: str, exclude_id: str | None = None) -> li
     return [n for n in neighbors if n["similarity"] >= settings.drift_sim_threshold]
 
 
+def _recompute_drift_sims(record: MemoryRecord) -> list[float]:
+    """Current similarities above theta for `record`, using its full
+    tenant-scoped neighbor set - not just whichever single link happened to
+    trigger this recompute. Skipped for ENCRYPT: the stored content is
+    ciphertext, so re-embedding it would be meaningless."""
+    if record.action == SanitizationAction.ENCRYPT:
+        return []
+    neighbors = store.all_similarities(
+        store.embed(record.content), exclude_id=record.id, tenant_id=record.tenant_id
+    )
+    return [n["similarity"] for n in neighbors if n["similarity"] >= settings.drift_sim_threshold]
+
+
 def write_memory(text: str, tenant_id: str = "default", role: str = "default", purpose: str = "default") -> WriteResult:
     db = get_db()
     now = time.time()
@@ -139,7 +152,7 @@ def _propagate_drift(new_record_id: str, linked: list[dict], tenant_id: str) -> 
         if old is None or old.id == new_record_id:
             continue
 
-        new_r = risk.temporal_risk_score(old, n_max, [link["similarity"]])
+        new_r = risk.temporal_risk_score(old, n_max, _recompute_drift_sims(old))
         old_risk = old.risk_score
         old.risk_score = new_r
 
@@ -229,10 +242,7 @@ def read_memory(
         record.access_count += 1
         record.last_accessed_at = now
 
-        sims: list[float] = []
-        if record.action != SanitizationAction.ENCRYPT:
-            neighbors = store.all_similarities(store.embed(record.content), exclude_id=record.id, tenant_id=record.tenant_id)
-            sims = [n["similarity"] for n in neighbors if n["similarity"] >= settings.drift_sim_threshold]
+        sims = _recompute_drift_sims(record)
 
         n_max = db.max_access_count(record.tenant_id)
         new_risk = risk.temporal_risk_score(record, n_max, sims, at=now)
