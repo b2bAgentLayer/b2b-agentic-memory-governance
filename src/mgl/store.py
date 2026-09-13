@@ -83,9 +83,17 @@ def query(embedding, top_k: int, tenant_id: str | None = None) -> list[dict]:
 
 
 def all_similarities(embedding, exclude_id: str | None = None, tenant_id: str | None = None) -> list[dict]:
+    """Nearest neighbours by cosine similarity, ANN-bounded to
+    settings.drift_top_k rather than a full collection scan. When
+    exclude_id is set, one extra result is requested first: the excluded
+    record is typically its own nearest neighbour (it's already indexed
+    under the same embedding), so filtering it out without the extra slot
+    would silently return one fewer real neighbour than requested."""
     collection = _get_collection()
     total = collection.count()
     if total == 0:
         return []
-    results = query(embedding, top_k=total, tenant_id=tenant_id)
-    return [r for r in results if r["id"] != exclude_id]
+    k = settings.drift_top_k
+    fetch_k = min(k + 1, total) if exclude_id else min(k, total)
+    results = query(embedding, top_k=fetch_k, tenant_id=tenant_id)
+    return [r for r in results if r["id"] != exclude_id][:k]
