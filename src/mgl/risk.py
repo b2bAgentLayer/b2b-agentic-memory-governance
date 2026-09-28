@@ -4,7 +4,8 @@ Implements, verbatim, the formula from the project report (Section 3.4.1):
 
     R(m,t) = w1*S(m,t) + w2*A(m,t) + w3*F(m,t) + w4*D(m,t) + w5*X(m,t)
 
-    S(m,t) = S0(m) * mu(max over obligations[severity * I(t < expiry)])
+    S(m,t) = S0(m) * mu(t), mu(t) = 1 if any obligation is active at t,
+             else floor + (1-floor) * max(severity of every obligation)
     A(m,t) = exp(-lambda_r * (t - t_last_access))          lambda_r = ln2/half_life
     F(m,t) = log(1 + n) / log(1 + n_max)
     D(m,t) = min(1, (1-delta)*mean(sims_above_theta) + delta*max(sims_above_theta))
@@ -26,17 +27,30 @@ _SENSITIVITY_FLOOR = 0.15
 
 
 def obligation_modulated_sensitivity(base_sensitivity: float, obligations: list[Obligation], at: float | None = None) -> float:
-    """mu(max over obligations[severity * I(t < expiry)]): governed by the
-    highest severity among currently-active obligations - a severity-1.0
-    obligation (e.g. a live credential/PII instrument) keeps mu at exactly
-    1.0, a lower-severity one (e.g. business-confidential) only partially
-    raises mu, and once none are active mu decays to a floor (never zero -
-    "personal data stays personal data after an NDA lapses")."""
+    """While any obligation is currently active, mu=1.0 - a live
+    confidentiality instrument keeps content at full sensitivity regardless
+    of its type's severity, whether that's a credential/PII leak or a
+    lower-severity business-confidential clause. Severity only governs the
+    *post-expiry* floor: once every obligation has actually lapsed, mu
+    decays to floor + (1-floor)*max(severity across all of them, expired
+    included) - never zero ("personal data stays personal data after an NDA
+    lapses"), and higher-severity obligation types leave a higher residual
+    floor than lower-severity ones.
+
+    Previously, severity discounted sensitivity even while an obligation was
+    still actively in force (a business-confidential obligation, severity
+    0.8, got mu=0.83 while active) - meaning a record with a known, live
+    confidentiality obligation could score *lower* than an otherwise
+    identical record with no obligation at all (mu=1.0 via the no-obligation
+    branch below). That inverted the intent: an active obligation is
+    evidence sensitivity should be reinforced, not discounted."""
     at = at if at is not None else time.time()
     if not obligations:
         return base_sensitivity
-    active_severity = max((o.severity for o in obligations if o.active(at)), default=0.0)
-    mu = _SENSITIVITY_FLOOR + (1 - _SENSITIVITY_FLOOR) * active_severity
+    if any(o.active(at) for o in obligations):
+        return base_sensitivity
+    max_severity = max(o.severity for o in obligations)
+    mu = _SENSITIVITY_FLOOR + (1 - _SENSITIVITY_FLOOR) * max_severity
     return base_sensitivity * mu
 
 

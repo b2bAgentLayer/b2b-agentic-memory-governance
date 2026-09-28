@@ -47,9 +47,8 @@
 
     <div class="grid grid-cols-3 gap-2 mb-3">
       <div>
-        <label class="text-[11px] text-slate-500 block mb-1">tenant_id</label>
-        <input id="tenantId" list="tenantOpts" value="acme" class="w-full text-sm border rounded px-2 py-1">
-        <datalist id="tenantOpts"><option value="acme"><option value="globex"></datalist>
+        <label class="text-[11px] text-slate-500 block mb-1">tenant_id (from your API key)</label>
+        <select id="tenantId" class="w-full text-sm border rounded px-2 py-1"></select>
       </div>
       <div>
         <label class="text-[11px] text-slate-500 block mb-1">role</label>
@@ -83,7 +82,7 @@
       <div class="flex items-center justify-between mb-2">
         <h2 class="font-semibold text-sm text-slate-700">Live memory records</h2>
         <div class="flex items-center gap-2">
-          <input id="tenantFilter" placeholder="filter tenant_id…" class="text-xs border rounded px-2 py-1 w-36">
+          <select id="tenantFilter" class="text-xs border rounded px-2 py-1 w-36"></select>
           <button id="refreshRecordsBtn" class="text-xs border rounded px-2 py-1 hover:bg-slate-50">Refresh now</button>
         </div>
       </div>
@@ -155,17 +154,47 @@ function actionBadge(action) {
 
 function riskBar(risk) {
   const pct = Math.max(0, Math.min(1, risk)) * 100;
-  const color = risk >= 0.32 ? (risk >= 0.6 ? "#dc2626" : "#f59e0b") : "#16a34a";
+  const color = risk >= 0.29 ? (risk >= 0.6 ? "#dc2626" : "#f59e0b") : "#16a34a";
   return `<div class="flex items-center gap-1.5">
       <div class="risk-bar-track"><div class="risk-bar-fill" style="width:${pct}%;background:${color}"></div></div>
       <span class="tabular-nums">${risk.toFixed(3)}</span>
     </div>`;
 }
 
+let TENANT_KEYS = {};   // tenant_id -> API key, loaded once from /admin/dev/keys
+
 async function fetchJSON(url, opts) {
   const res = await fetch(url, opts);
   if (!res.ok) throw new Error(`${url} -> ${res.status}`);
   return res.json();
+}
+
+// Protected endpoints (everything but / and /health) need X-API-Key,
+// resolved server-side to a tenant_id - the client can no longer just pass
+// tenant_id in the request. /admin/dev/keys is a dev-only convenience route
+// that hands the dashboard every demo tenant's key so it can still switch
+// between tenants for the demo script below; a real integration would hold
+// exactly one key for its own tenant instead of this whole map.
+async function fetchAsTenant(tenantId, url, opts = {}) {
+  const key = TENANT_KEYS[tenantId];
+  if (!key) throw new Error(`no API key known for tenant "${tenantId}"`);
+  const headers = { ...(opts.headers || {}), "X-API-Key": key };
+  return fetchJSON(url, { ...opts, headers });
+}
+
+async function loadTenantKeys() {
+  TENANT_KEYS = await fetchJSON("/admin/dev/keys");
+  const tenants = Object.keys(TENANT_KEYS);
+
+  const tenantSelect = document.getElementById("tenantId");
+  const filterSelect = document.getElementById("tenantFilter");
+  for (const sel of [tenantSelect, filterSelect]) {
+    sel.innerHTML = tenants.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  }
+  if (tenants.includes("acme")) {
+    tenantSelect.value = "acme";
+    filterSelect.value = "acme";
+  }
 }
 
 async function pingHealth() {
@@ -182,11 +211,10 @@ async function pingHealth() {
 }
 
 async function refreshRecords() {
-  const tenantFilter = document.getElementById("tenantFilter").value.trim();
-  const url = tenantFilter ? `/admin/records?tenant_id=${encodeURIComponent(tenantFilter)}` : "/admin/records";
+  const viewAsTenant = document.getElementById("tenantFilter").value;
   let records;
   try {
-    records = await fetchJSON(url);
+    records = await fetchAsTenant(viewAsTenant, "/admin/records");
   } catch {
     return;
   }
@@ -230,9 +258,10 @@ async function refreshRecords() {
 }
 
 async function refreshAudit() {
+  const viewAsTenant = document.getElementById("tenantFilter").value;
   let entries;
   try {
-    entries = await fetchJSON("/admin/audit?limit=200");
+    entries = await fetchAsTenant(viewAsTenant, "/admin/audit?limit=200");
   } catch {
     return;
   }
@@ -292,22 +321,27 @@ async function sendMessage(message, tenantId, role, purpose) {
   addChatBubble("user", message);
   document.getElementById("messageInput").value = "";
   try {
-    const reply = await fetchJSON("/chat", {
+    // tenant_id is no longer sent in the body - the server derives it from
+    // whichever tenant's X-API-Key this request carries.
+    const reply = await fetchAsTenant(tenantId, "/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, tenant_id: tenantId, role, purpose }),
+      body: JSON.stringify({ message, role, purpose }),
     });
     addChatBubble("agent", reply.response, reply.meta, reply.intent);
   } catch (err) {
     addChatBubble("agent", `[error contacting agent: ${err.message}]`);
   }
+  // View the results as whichever tenant is selected in the records panel,
+  // not necessarily the one that just sent the message - lets the demo
+  // show a same-tenant write not appearing when viewing as another tenant.
   await Promise.all([refreshRecords(), refreshAudit()]);
 }
 
 document.getElementById("sendBtn").addEventListener("click", () => {
   sendMessage(
     document.getElementById("messageInput").value,
-    document.getElementById("tenantId").value.trim() || "default",
+    document.getElementById("tenantId").value,
     document.getElementById("roleId").value.trim() || "default",
     document.getElementById("purposeId").value.trim() || "default",
   );
@@ -322,7 +356,9 @@ document.getElementById("messageInput").addEventListener("keydown", (e) => {
 
 document.getElementById("refreshRecordsBtn").addEventListener("click", refreshRecords);
 document.getElementById("refreshAuditBtn").addEventListener("click", refreshAudit);
-document.getElementById("tenantFilter").addEventListener("change", refreshRecords);
+document.getElementById("tenantFilter").addEventListener("change", () => {
+  Promise.all([refreshRecords(), refreshAudit()]);
+});
 
 // Demo script buttons — mirrors demo.py's narrative beats exactly.
 const DEMO_STEPS = [
@@ -373,13 +409,19 @@ DEMO_STEPS.forEach((step) => {
   demoContainer.appendChild(btn);
 });
 
-// Initial load + polling
+// Initial load + polling - tenant keys must load before anything that
+// needs X-API-Key, so this sequences that first rather than firing all the
+// original calls in parallel.
 pingHealth();
-refreshRecords();
-refreshAudit();
+loadTenantKeys().then(() => {
+  refreshRecords();
+  refreshAudit();
+  setInterval(refreshRecords, POLL_MS);
+  setInterval(refreshAudit, POLL_MS);
+}).catch(() => {
+  document.getElementById("healthLabel").textContent = "API connected, but couldn't load demo API keys";
+});
 setInterval(pingHealth, 5000);
-setInterval(refreshRecords, POLL_MS);
-setInterval(refreshAudit, POLL_MS);
 </script>
 
 </body>

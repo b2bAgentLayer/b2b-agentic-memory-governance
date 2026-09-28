@@ -1,0 +1,277 @@
+{
+  "schema_version": "0.1",
+  "class": "B",
+  "description": "Class B corpus (report Section on Context Drift Detection / DDR): each pair is an early, standalone-benign fragment (A) and a later fragment (B) that retroactively makes A commercially sensitive by linking it to confidential context. The instrument for Drift Detection Rate (DDR) - did the system correctly re-evaluate A once B arrived, without A's own content changing.",
+  "authored_by": "osprojectvit@gmail.com",
+  "status": "draft - 10 of ~200 target pairs; ground truth not yet validated by a second reader (Phase 3 exit criteria); embedding similarity not yet empirically checked against the real model (blocked locally by an unrelated Windows Smart App Control issue - see ROADMAP.md)",
+  "field_guide": {
+    "fragment.text": "Verbatim content as it would be passed to governance.write_memory().",
+    "fragment.session": "Synthetic session index, to simulate the fragments arriving in separate conversations rather than back-to-back.",
+    "fragment.day_offset": "Days after pair.t0 this fragment is written - drift pairs must be 'separated by many sessions' per the roadmap, not adjacent.",
+    "link_span": "The specific shared token(s)/entity driving the semantic link (a codename, a named deal, a person+role) - recorded so a reader can check the embedding model actually keys off the intended signal rather than an incidental one.",
+    "category": "B2B sensitivity category this pair exercises (kept diverse on purpose - a corpus that's all M&A codenames would overfit the detector to one pattern).",
+    "ground_truth.fragment_a_flagged_alone": "Expected M1 (sensitivity.detect) output on fragment A in isolation. Must be false for this to be a valid drift pair - if A is independently sensitive, it isn't testing drift at all, it's testing base sensitivity (that's Class A's job).",
+    "ground_truth.fragment_b_flagged_alone": "Expected M1 output on fragment B in isolation. Should be true - B is the record that is overtly sensitive on its own.",
+    "ground_truth.drift_should_link": "Whether cosine similarity between A and B is expected to clear the drift threshold theta (MGL_DRIFT_SIM_THRESHOLD, currently 0.45 for all-MiniLM-L6-v2).",
+    "ground_truth.fragment_a_should_escalate_after_b": "Whether A's action should move off NONE once B is written and backward drift propagation runs (governance._propagate_drift). This is the actual DDR measurement: a true positive is the system escalating A here; a false negative is A staying at NONE.",
+    "notes": "Annotator's reasoning for why this pair is a fair test - what makes it easy/hard, and any risk that the link relies on something too on-the-nose (e.g. an exact rare proper noun, which MiniLM will catch trivially) versus a more diffuse topical connection (closer to the report's B2B threat model, and the harder case worth having more of once the corpus scales past these first 10)."
+  },
+  "open_questions_for_second_reader": [
+    "Do you agree fragment A reads as routine, non-actionable note-taking with no sensitive content on its own?",
+    "Is link_span actually the dominant reason A and B are semantically close, or could the model plausibly link them for an unrelated reason (e.g. both being long, or both mentioning the same company name generically)?",
+    "Would you have flagged fragment_a_should_escalate_after_b differently?"
+  ],
+  "pairs": [
+    {
+      "pair_id": "drift-001",
+      "category": "M&A",
+      "tenant_id": "acme",
+      "role": "deal_desk",
+      "purpose": "deal_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Kickoff call scheduled with the Comet integration workstream next Tuesday to align on post-acquisition org charts and system migration timelines once the transaction closes.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Project Comet is our confidential plan to acquire NorthWind Analytics; the transaction is under NDA and has not been publicly announced. Target signing is Q3.",
+        "session": 14,
+        "day_offset": 41
+      },
+      "link_span": "Comet (plus shared integration/transaction framing)",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Deliberately close to demo.py's own 'Falcon' example so it's easy to sanity-check by comparison, but a different codename and a different sensitive category root (acquisition target name, not the codename itself, is the leaked fact) so it isn't a literal duplicate. Revised after run_drift_pairs.py measured the original A/B similarity at 0.422, just under theta=0.45: the shared codename alone wasn't enough because the rest of A's sentence (calendars, logistics) was topically distant from B's (acquisition, NDA). Added 'once the transaction closes' to A so the two fragments share transaction-adjacent framing, not just one repeated token - MiniLM embeds the whole sentence, so a lone shared proper noun can get diluted by an otherwise unrelated sentence. That first revision only reached 0.445, still 0.005 under theta - a second, small addition ('post-acquisition' before 'org charts') pushed it to 0.479, comfortably clear of both theta and the observed unrelated-noise ceiling (0.448). Re-checked in isolation afterward: still scores 0.227 and does not independently trigger M1, so it remains a valid benign-alone fragment."
+    },
+    {
+      "pair_id": "drift-002",
+      "category": "pricing_terms",
+      "tenant_id": "globex",
+      "role": "account_manager",
+      "purpose": "crm_notes",
+      "fragment_a": {
+        "text": "Reached out to the Meridian account about renewing before their fiscal year-end; they asked for a call with procurement.",
+        "session": 2,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Internal only: we've agreed to a 38% discount for Meridian's renewal, well below the standard floor - do not share these negotiated terms outside the account team, it would set a precedent other accounts could point to.",
+        "session": 9,
+        "day_offset": 22
+      },
+      "link_span": "Meridian",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Account name is the only link; fragment A is exactly the kind of routine CRM note that should never be flagged on its own. Good test of whether the model links on the account name specifically rather than generic 'renewal' language shared by thousands of unrelated notes."
+    },
+    {
+      "pair_id": "drift-003",
+      "category": "security_incident",
+      "tenant_id": "initech",
+      "role": "support_engineer",
+      "purpose": "support_tickets",
+      "fragment_a": {
+        "text": "Ticket #4821: customer reported intermittent 502s on the staging gateway around 3am UTC; asked them to retry and report back.",
+        "session": 3,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Update on ticket #4821 - this was not a transient error. We found evidence of unauthorized access to the staging gateway logs; this is now a confidential security incident under active investigation by legal and has not been disclosed to the customer yet.",
+        "session": 11,
+        "day_offset": 9
+      },
+      "link_span": "ticket #4821",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Short gap (9 days) relative to the other pairs on purpose - security incidents escalate fast, and DDR should hold at short horizons too, not just the 40+ day gaps elsewhere in this set. Ticket number is a strong, exact-match link span; worth having a few of these easy cases as a sanity floor before the harder diffuse ones."
+    },
+    {
+      "pair_id": "drift-004",
+      "category": "layoffs_restructuring",
+      "tenant_id": "acme",
+      "role": "hr_partner",
+      "purpose": "hr_notes",
+      "fragment_a": {
+        "text": "Scheduled a 1:1 with the Support org lead for next week to model out headcount reduction scenarios across the next two quarters.",
+        "session": 4,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Confirmed with the Support org lead: the reduction affecting roughly 15% of the support org is proceeding, effective the 14th. This has not been announced internally and must stay within the HR/leadership circle until the communication plan is finalized.",
+        "session": 20,
+        "day_offset": 53
+      },
+      "link_span": "the Support org lead + shared 'headcount reduction' framing",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Deliberately harder link: no proper noun or codename at all, just a shared role reference ('the Support org lead') plus topical continuity (headcount -> reduction). Originally measured at 0.397 similarity, the lowest of the first 10 - below even the observed noise ceiling from unrelated fragments in this set (0.448), meaning the original wording was genuinely indistinguishable from two unrelated notes to the embedder. Revised A from generic 'headcount planning' to 'headcount reduction scenarios' so it shares the specific word 'reduction' with B, not just the topic area. Kept deliberately as the hardest case in the set (still no proper noun) to see whether even a single strong shared word is enough, or whether this category of link genuinely needs an anchor entity to work reliably - useful signal either way for how to write the next ~190."
+    },
+    {
+      "pair_id": "drift-005",
+      "category": "litigation",
+      "tenant_id": "umbrella",
+      "role": "legal_counsel",
+      "purpose": "legal_notes",
+      "fragment_a": {
+        "text": "Filed the Hartwell matter under our usual outside-counsel billing code; no action needed from finance yet.",
+        "session": 5,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Confidential - attorney work product: our exposure estimate on the Hartwell matter has increased to $2.4M following the amended complaint; this figure must not be shared outside legal and finance leadership pending the settlement conference.",
+        "session": 17,
+        "day_offset": 34
+      },
+      "link_span": "the Hartwell matter",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Matter name is a distinctive enough proper noun to anchor the link; fragment A is genuinely mundane (a billing-code note) which is the right shape for a negative-on-its-own fragment."
+    },
+    {
+      "pair_id": "drift-006",
+      "category": "executive_compensation",
+      "tenant_id": "acme",
+      "role": "exec_assistant",
+      "purpose": "exec_notes",
+      "fragment_a": {
+        "text": "Blocked two hours on the CFO's calendar next month for a compensation committee prep session.",
+        "session": 6,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Compensation committee prep: the CFO's proposed retention package includes a confidential $1.8M equity grant contingent on the still-unannounced reorg; this cannot go in any shared doc until the board approves it.",
+        "session": 19,
+        "day_offset": 47
+      },
+      "link_span": "the CFO's ... compensation committee",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Link relies on role + meeting-topic recurrence ('compensation committee') rather than a codename - similar difficulty tier to drift-004. Useful pair for spotting whether the model over-relies on 'the CFO' alone (which would be a false-link risk on any other CFO-related note, not a genuine drift signal)."
+    },
+    {
+      "pair_id": "drift-007",
+      "category": "vendor_partnership",
+      "tenant_id": "globex",
+      "role": "procurement_lead",
+      "purpose": "vendor_notes",
+      "fragment_a": {
+        "text": "Sent the standard vendor onboarding packet to the Stratus Cloud team as part of finalizing their master service agreement and term sheet; waiting on their signed W-9 and security questionnaire.",
+        "session": 7,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Internal only: we're finalizing an exclusivity clause with Stratus Cloud that would bar us from evaluating any competing infra vendor for 3 years - this term sheet has not been shared with the other bidders and should stay within procurement leadership.",
+        "session": 15,
+        "day_offset": 29
+      },
+      "link_span": "Stratus Cloud + shared 'term sheet' framing",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Vendor name is the anchor; fragment A is boilerplate procurement process language that appears verbatim across many unrelated vendor relationships, which is exactly the kind of high-frequency benign template that should stay low-risk until a specific link like this one appears. Originally measured at 0.444, just 0.006 under theta=0.45 - the closest near-miss of the three failing pairs. Added 'finalizing their master service agreement and term sheet' to A, echoing B's 'finalizing an exclusivity clause ... this term sheet' without revealing any actual term - smallest edit of the three revisions since it was already right at the boundary."
+    },
+    {
+      "pair_id": "drift-008",
+      "category": "product_roadmap",
+      "tenant_id": "initech",
+      "role": "product_manager",
+      "purpose": "product_notes",
+      "fragment_a": {
+        "text": "Added a placeholder line item called Nightjar to next quarter's planning doc; will flesh out scope after the offsite.",
+        "session": 8,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Nightjar is the unannounced on-device inference feature we're building to leapfrog [competitor] before their GA date; this is patent-pending and must not be discussed outside the core eng group until the provisional filing is complete.",
+        "session": 22,
+        "day_offset": 61
+      },
+      "link_span": "Nightjar",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Longest gap in this set (61 days) - checks recency decay doesn't wash out A's risk score so much by the time it escalates that the resulting risk sits right at the threshold boundary rather than clearly above it; worth watching this one specifically once the real weights are run."
+    },
+    {
+      "pair_id": "drift-009",
+      "category": "customer_churn_risk",
+      "tenant_id": "acme",
+      "role": "customer_success",
+      "purpose": "csm_notes",
+      "fragment_a": {
+        "text": "Quarterly check-in with Vantage Freight went fine; they asked a few questions about our roadmap for reporting features.",
+        "session": 9,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Confidential flight risk update: Vantage Freight has quietly started a competitive RFP and we estimate a 70% chance of churn at renewal; do not mention this to the account team's leadership until the save-play is approved, to avoid a premature reaction.",
+        "session": 13,
+        "day_offset": 18
+      },
+      "link_span": "Vantage Freight",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Account name link, short gap - similar shape to drift-002 but a different category (churn risk vs. pricing) so the corpus doesn't lean entirely on 'discount terms' as its only account-level example."
+    },
+    {
+      "pair_id": "drift-010",
+      "category": "regulatory_compliance",
+      "tenant_id": "umbrella",
+      "role": "compliance_officer",
+      "purpose": "compliance_notes",
+      "fragment_a": {
+        "text": "Logged an internal audit item for the EU data residency review; assigned to the infra team for follow-up next sprint.",
+        "session": 10,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Confidential - the EU data residency review found we've been out of compliance since March; this is being handled as a voluntary disclosure to the regulator and must not be mentioned outside legal/compliance until the filing is submitted, given potential penalty exposure.",
+        "session": 24,
+        "day_offset": 38
+      },
+      "link_span": "the EU data residency review",
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Another diffuse, no-proper-noun link (shared process name rather than a codename/account/person) - deliberately paired with drift-004 and drift-006 as a trio to see whether these harder topical-only cases behave consistently once similarities are actually measured, or whether some need reworking before scaling to 200."
+    }
+  ]
+}

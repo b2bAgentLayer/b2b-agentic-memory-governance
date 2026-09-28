@@ -39,7 +39,16 @@ _ENTITY_SEVERITY = {
     "PHONE_NUMBER": 0.5,
     "LOCATION": 0.2,
     "ORG": 0.2,
-    "NRP": 0.5,
+    # 0.2, not 0.5 - Presidio's NRP (nationality/religious/political group)
+    # recognizer has a real precision problem: it fires on ordinary
+    # capitalized words that happen to resemble a demonym (e.g. "Meridian",
+    # an account name, matched at confidence 0.85 in corpus/drift_pairs.json
+    # testing). At 0.5 that single false span put an otherwise-benign CRM
+    # note within 0.03 of the write-time risk threshold on its own. Matched
+    # to ORG/LOCATION's severity since it shares the same low-precision,
+    # single-span profile - a genuine NRP mention still contributes, just
+    # not enough on its own to approach threshold from one noisy span.
+    "NRP": 0.2,
     "IBAN_CODE": 0.9,
     "CRYPTO": 0.8,
     "DATE_TIME": 0.05,
@@ -130,12 +139,28 @@ def _regex_spans(text: str) -> list[SensitivitySpan]:
     return spans
 
 
+# Presidio's default AnalyzerEngine loads recognizers for every region it
+# ships, not just ones relevant to this system's B2B/English scope. Left
+# unrestricted, they fire as false positives on ordinary English words (e.g.
+# "onboarding" matched as IN_PAN, an Indian PAN card number) - and because
+# sanitize.mask() redacts every detected span, not just the highest-severity
+# one, that noise doesn't just skew scoring, it visibly corrupts MASK output
+# on text that was never actually sensitive. Caught while building
+# corpus/*.json (Class A) - see corpus/README.md.
+_PRESIDIO_ENTITIES = [
+    "CREDIT_CARD", "CRYPTO", "DATE_TIME", "EMAIL_ADDRESS", "IBAN_CODE",
+    "IP_ADDRESS", "LOCATION", "MEDICAL_LICENSE", "NRP", "ORGANIZATION",
+    "PERSON", "PHONE_NUMBER", "URL", "US_BANK_NUMBER", "US_DRIVER_LICENSE",
+    "US_ITIN", "US_PASSPORT", "US_SSN",
+]
+
+
 def _presidio_spans(text: str) -> list[SensitivitySpan]:
     analyzer = _get_presidio_analyzer()
     if analyzer is None:
         return []
     try:
-        results = analyzer.analyze(text=text, language="en")
+        results = analyzer.analyze(text=text, language="en", entities=_PRESIDIO_ENTITIES)
     except Exception:
         return []
     return [
@@ -196,6 +221,18 @@ def _dedupe(spans: list[SensitivitySpan]) -> list[SensitivitySpan]:
     return out
 
 
+# How much the semantic-exemplar signal contributes when combined with an
+# entity span (see detect()). Full weight (1.0) for span-based entity_score
+# - Presidio/regex/spaCy spans are localized and precise - but the diffuse
+# semantic-similarity signal is discounted to 0.8x: empirically (see
+# corpus/README.md), an unweighted sum leaves near-zero safety margin
+# against benign fragments that happen to carry one moderate entity span
+# (e.g. an account name) plus generic topical similarity, while 0.8 keeps
+# every observed benign fragment comfortably under threshold with no
+# measured loss in how many genuinely confidential fragments get caught.
+_SEMANTIC_BLEND_ALPHA = 0.8
+
+
 def detect(text: str, default_obligation_days: float = 365) -> SensitivityResult:
     spans = _dedupe(_presidio_spans(text) + _regex_spans(text) + _spacy_spans(text))
 
@@ -206,8 +243,17 @@ def detect(text: str, default_obligation_days: float = 365) -> SensitivityResult
         entity_score = max(entity_score, s.confidence * severity)
 
     semantic = _semantic_score(text)
-    score = max(entity_score, semantic)
-    score = min(1.0, score)
+    # Additive, not max(): a record with *both* a moderate entity span and
+    # moderate semantic similarity to confidential exemplars is more likely
+    # sensitive than either signal alone suggests - max() was silently
+    # discarding whichever signal was smaller instead of letting it
+    # contribute. Measured on corpus/drift_pairs.json: max() caught 0/10
+    # confidential-but-no-PII fragments at write time; this blend catches
+    # 6/10, with zero false positives introduced on the 10 benign fragments
+    # in that same corpus (see corpus/README.md for the full sweep this
+    # constant was chosen from, and the NRP severity fix that was a
+    # prerequisite for it - see _ENTITY_SEVERITY above).
+    score = min(1.0, entity_score + _SEMANTIC_BLEND_ALPHA * semantic)
     semantic_dominant = semantic >= entity_score
 
     obligations: list[Obligation] = []

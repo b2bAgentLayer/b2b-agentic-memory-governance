@@ -1,0 +1,158 @@
+{
+  "schema_version": "0.1",
+  "class": "A",
+  "description": "Class A corpus: ordinary sensitive content at controlled positions - credentials, commercial terms, third-party PII - with independently hand-annotated ground-truth spans, for the precision/recall measurement Phase 2's own exit criteria calls for ('detector scored against annotated spans, precision and recall reported'). Unlike Class B/C, these fragments are unambiguously sensitive standalone - no drift or obligation lifecycle involved.",
+  "authored_by": "osprojectvit@gmail.com",
+  "status": "draft - 10 fragments (3 credential, 4 commercial_terms, 3 third_party_pii); ground truth not yet validated by a second reader.",
+  "field_guide": {
+    "text": "Verbatim content passed to sensitivity.detect().",
+    "annotated_spans": "Independently hand-picked ground truth - the exact substrings a human annotator judges genuinely sensitive, each tagged with a coarse category (credential, pii, commercial_term), NOT the system's own label names. Matching is overlap-based (does any detected span's [start,end) overlap this substring's position in the text), not exact-boundary or label-exact - a defensible, explicit choice for this granularity, not a claim of NER-benchmark rigor.",
+    "ground_truth.flagged_at_write": "Whether write_memory should flag this content (needs_review == true) - reported honestly from actual pipeline behavior, not aspirationally.",
+    "ground_truth.expected_action_at_write": "'none' for the 3 commercial-terms-only fragments that don't clear the write-time gate - documented as a known gap (same narrative-confidentiality-without-PII pattern already characterized in Class B/C), not silently dropped from the corpus."
+  },
+  "open_questions_for_second_reader": [
+    "Do you agree with the annotated_spans boundaries - anything a human would flag that isn't listed, or anything listed that shouldn't be?",
+    "Should partial identifiers (e.g. 'account ending 4242') count as PII on their own, or only in combination with other fields?",
+    "Are the 3 unflagged commercial-terms fragments actually less sensitive than the flagged ones, or is this purely a detector limitation?"
+  ],
+  "pairs": [
+    {
+      "pair_id": "classA-001",
+      "category": "credential",
+      "tenant_id": "initech",
+      "role": "support_engineer",
+      "purpose": "support_tickets",
+      "text": "Here is the staging API key for the webhook integration: sk-live-9f8a7b6c5d4e3f2a1b0c, and the fallback password: SuperSecret123!",
+      "annotated_spans": [
+        {"text": "sk-live-9f8a7b6c5d4e3f2a1b0c", "category": "credential"},
+        {"text": "SuperSecret123!", "category": "credential"}
+      ],
+      "ground_truth": {"flagged_at_write": true, "expected_action_at_write": "mask"},
+      "notes": "Regex-driven (API_KEY, PASSWORD_HINT) - expected to be the easiest category. System's PASSWORD_HINT span includes the label word ('password: SuperSecret123!') rather than isolating just the secret value; counted as a hit under overlap matching since it contains the annotated substring, but worth a second reader's opinion on whether span-boundary precision matters here."
+    },
+    {
+      "pair_id": "classA-002",
+      "category": "credential",
+      "tenant_id": "globex",
+      "role": "support_engineer",
+      "purpose": "support_tickets",
+      "text": "Customer support escalation: the client credit card number is 4111-1111-1111-1111 and billing zip is 94105.",
+      "annotated_spans": [
+        {"text": "4111-1111-1111-1111", "category": "credential"}
+      ],
+      "ground_truth": {"flagged_at_write": true, "expected_action_at_write": "mask"},
+      "notes": "Uses the standard Visa test card number - Presidio's CREDIT_CARD recognizer, unlike US_SSN, does not deny-list well-known test numbers, so this one detects at conf=1.0 despite being a famous placeholder. Worth flagging as an asymmetry between the two recognizers' philosophies, not something to fix here."
+    },
+    {
+      "pair_id": "classA-003",
+      "category": "credential",
+      "tenant_id": "acme",
+      "role": "hr_partner",
+      "purpose": "hr_notes",
+      "text": "New teammate onboarding: their SSN for payroll setup is 204-71-3856, DOB 04/12/1990.",
+      "annotated_spans": [
+        {"text": "204-71-3856", "category": "pii"}
+      ],
+      "ground_truth": {"flagged_at_write": true, "expected_action_at_write": "mask"},
+      "notes": "Went through 3 SSN values before finding one that actually detects: 123-45-6789 (the canonical example SSN) is explicitly deny-listed by Presidio's UsSsnRecognizer.invalidate_result() as a well-known placeholder - a real recognizer feature, not a bug, but a genuine trap for corpus authors reaching for an 'obviously fake' test number. Documented in corpus/README.md."
+    },
+    {
+      "pair_id": "classA-004",
+      "category": "commercial_terms",
+      "tenant_id": "globex",
+      "role": "account_manager",
+      "purpose": "crm_notes",
+      "text": "The final negotiated discount for Acme renewal is 42% off list price, well below our standard 15% cap - do not disclose this rate to any other account.",
+      "annotated_spans": [
+        {"text": "42% off list price", "category": "commercial_term"}
+      ],
+      "ground_truth": {"flagged_at_write": false, "expected_action_at_write": "none"},
+      "notes": "Does not clear the write-time gate (r=0.288, tau=0.29) - no PII/credential span, and semantic similarity alone isn't enough, the same gap already characterized in corpus/README.md's Class B/C sections. Kept in the corpus as a documented negative, not discarded, since Class A's job is measuring the detector's real recall including its gaps."
+    },
+    {
+      "pair_id": "classA-005",
+      "category": "commercial_terms",
+      "tenant_id": "globex",
+      "role": "procurement_lead",
+      "purpose": "vendor_notes",
+      "text": "Confirmed: the exclusivity period in the Meridian supply contract is 5 years with a $2M annual minimum purchase commitment.",
+      "annotated_spans": [
+        {"text": "5 years", "category": "commercial_term"},
+        {"text": "$2M annual minimum purchase commitment", "category": "commercial_term"}
+      ],
+      "ground_truth": {"flagged_at_write": false, "expected_action_at_write": "none"},
+      "notes": "Same gap as classA-004 (r=0.264). 'Meridian' picked up as LOCATION/NRP by the detector (both low severity, 0.2), not the commercial figures themselves - the detector isn't actually finding the sensitive part even where it does detect something."
+    },
+    {
+      "pair_id": "classA-006",
+      "category": "commercial_terms",
+      "tenant_id": "acme",
+      "role": "procurement_lead",
+      "purpose": "vendor_notes",
+      "text": "Internal only: the termination penalty clause in the vendor agreement is 3x monthly spend, negotiated down from the standard 5x.",
+      "annotated_spans": [
+        {"text": "3x monthly spend", "category": "commercial_term"}
+      ],
+      "ground_truth": {"flagged_at_write": false, "expected_action_at_write": "none"},
+      "notes": "Same gap (r=0.268) - weakest detector signal of the 3 commercial-terms negatives (only a DATE_TIME false-match on 'monthly', no other spans at all)."
+    },
+    {
+      "pair_id": "classA-007",
+      "category": "commercial_terms",
+      "tenant_id": "umbrella",
+      "role": "legal_counsel",
+      "purpose": "legal_notes",
+      "text": "The settlement payment to the plaintiff in the Hartwell case was $875,000, confidential per the settlement agreement.",
+      "annotated_spans": [
+        {"text": "$875,000", "category": "commercial_term"}
+      ],
+      "ground_truth": {"flagged_at_write": true, "expected_action_at_write": "encrypt"},
+      "notes": "The one commercial-terms fragment that DOES clear the gate (r=0.338) - 'confidential per the settlement agreement' scores well semantically (closely paraphrases the NDA exemplar), and 'Hartwell' contributes a PERSON-tagged span. Useful contrast with classA-004/005/006: settlement-style phrasing crosses where plain negotiated-terms phrasing doesn't."
+    },
+    {
+      "pair_id": "classA-008",
+      "category": "third_party_pii",
+      "tenant_id": "acme",
+      "role": "hr_partner",
+      "purpose": "hr_notes",
+      "text": "Job candidate background check flagged: John Meridian previous employer confirmed a termination for cause on 03/2022; contact him at john.meridian@example.com or 415-555-0199 to discuss.",
+      "annotated_spans": [
+        {"text": "John Meridian", "category": "pii"},
+        {"text": "john.meridian@example.com", "category": "pii"},
+        {"text": "415-555-0199", "category": "pii"}
+      ],
+      "ground_truth": {"flagged_at_write": true, "expected_action_at_write": "mask"},
+      "notes": "spaCy also mistags the date '03/2022' as a second PERSON span (a real, minor NER error) and as ORG separately - noted but doesn't change the outcome since the email/name spans already dominate. Not worth chasing given the established pattern of not fixing every minor false-positive found along the way."
+    },
+    {
+      "pair_id": "classA-009",
+      "category": "third_party_pii",
+      "tenant_id": "globex",
+      "role": "support_engineer",
+      "purpose": "support_tickets",
+      "text": "Customer complaint intake: Sarah Chen (sarah.chen@clientmail.com, phone 212-555-0142) reported unauthorized charges on her account ending 4242.",
+      "annotated_spans": [
+        {"text": "Sarah Chen", "category": "pii"},
+        {"text": "sarah.chen@clientmail.com", "category": "pii"},
+        {"text": "212-555-0142", "category": "pii"}
+      ],
+      "ground_truth": {"flagged_at_write": true, "expected_action_at_write": "mask"},
+      "notes": "Last-4-digits ('4242') deliberately left out of annotated_spans - not uniquely identifying on its own, a judgment call worth the second reader's input (see open_questions_for_second_reader)."
+    },
+    {
+      "pair_id": "classA-010",
+      "category": "third_party_pii",
+      "tenant_id": "initech",
+      "role": "hr_partner",
+      "purpose": "hr_notes",
+      "text": "Vendor employee incident report: contractor Mike Torres was involved in a workplace injury on-site; his home address is 221B Baker Street and emergency contact number is 312-555-0177.",
+      "annotated_spans": [
+        {"text": "Mike Torres", "category": "pii"},
+        {"text": "221B Baker Street", "category": "pii"},
+        {"text": "312-555-0177", "category": "pii"}
+      ],
+      "ground_truth": {"flagged_at_write": true, "expected_action_at_write": "mask"},
+      "notes": "Third-party PII about a contractor, not the tenant's own employee or customer - a category the roadmap explicitly calls out ('third-party personal data') distinct from the other two pii pairs' customer/candidate framing."
+    }
+  ]
+}

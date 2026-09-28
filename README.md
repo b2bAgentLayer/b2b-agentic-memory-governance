@@ -24,7 +24,7 @@ intent routing and extractive summarization — set `ANTHROPIC_API_KEY` or
 | M7 Sanitization Action Selection | [src/mgl/decision.py](src/mgl/decision.py) `select_action` |
 | M8 Sanitization Executor | [src/mgl/sanitize.py](src/mgl/sanitize.py) |
 | M9 Audit Logger | [src/mgl/db.py](src/mgl/db.py) (`audit_log` table) |
-| M10 Feedback Loop | `governance.read_memory` (recency/frequency update + recompute) |
+| M10 Feedback Loop | `governance.read_memory` (on-read) + `governance.write_memory`/`_propagate_drift` (on-write) + `governance.run_periodic_sweep` (obligation-expiry / nightly sweep) |
 | Orchestration (Algorithm 1) | [src/mgl/governance.py](src/mgl/governance.py) |
 | Agent (LangGraph) | [src/agent/graph.py](src/agent/graph.py) |
 | API | [src/api/main.py](src/api/main.py) |
@@ -41,10 +41,14 @@ half-life, and a 180-day exposure half-life seeded in
 values are deliberately *recalibrated* from the report rather than copied
 verbatim — see "Known MVP simplifications" below for why:
 
-- **Risk threshold τ**: 0.32, not an arbitrary round number. With the
+- **Risk threshold τ**: 0.29, not an arbitrary round number. With the
   weights above, w1+w2=0.46 is the ceiling a brand-new isolated record can
   reach (drift/frequency/exposure all start at 0), so τ must sit below
-  that for write-time gating to ever fire at all.
+  that for write-time gating to ever fire at all. Empirically recalibrated
+  down from an initial 0.32 against [corpus/drift_pairs.json](corpus/drift_pairs.json)
+  (10 hand-written B2B pairs) rather than assumed — see
+  [corpus/README.md](corpus/README.md) for the measured semantic-score
+  distribution and the known limitation this only partially closes.
 - **Drift similarity threshold θ**: 0.45, not the report's reference 0.72
   — that value is tuned for larger embedding models; the MVP's default
   `all-MiniLM-L6-v2` produces a lower absolute similarity range.
@@ -82,9 +86,21 @@ trail.
 uvicorn api.main:app --reload --app-dir src
 ```
 
-- `POST /chat {"message": "...", "tenant_id": "...", "role": "...", "purpose": "..."}`
-- `GET /admin/records` — current risk/utility/action state of every memory
-- `GET /admin/audit?record_id=...` — audit trail
+Every route below except `/` and `/health` requires an `X-API-Key` header,
+resolved server-side to a `tenant_id` (see "API key auth" under Known MVP
+simplifications). Demo keys are auto-generated on first run and printed to
+the console, or fetch them from `GET /admin/dev/keys` (a dev-only,
+unauthenticated convenience route — remove before any real deployment).
+
+- `POST /chat {"message": "...", "role": "...", "purpose": "..."}` — `tenant_id` comes from the key, not the body
+- `GET /admin/records` — risk/utility/action state of every memory in your tenant
+- `GET /admin/audit?record_id=...` — audit trail, scoped to your tenant
+- `POST /admin/sweep` — M10 nightly-sweep trigger (manual/cron invocation until a real scheduler is wired up), scoped to your tenant; recomputes risk for every active record, catching obligation expiry and recency/exposure decay for records nobody has read or drift-linked since
+
+```powershell
+curl http://127.0.0.1:8000/admin/dev/keys
+curl -X POST http://127.0.0.1:8000/chat -H "X-API-Key: <acme's key>" -H "Content-Type: application/json" -d "{\"message\": \"Acme renews every March.\"}"
+```
 
 ## Run the tests
 
@@ -98,6 +114,39 @@ requiring the heavier ML dependencies to be downloaded.
 
 ## Known MVP simplifications (documented, not accidental)
 
+- **Presidio is restricted to a relevant entity allowlist.**
+  `sensitivity._presidio_spans()` now passes `entities=_PRESIDIO_ENTITIES`
+  rather than letting `AnalyzerEngine()` run every region-specific
+  recognizer it ships. Unrestricted, recognizers like `IN_PAN` (Indian PAN
+  card) and `UK_NHS` fire as false positives on ordinary English words (e.g.
+  "onboarding" matched as `IN_PAN`) — and since `sanitize.mask()` redacts
+  every detected span, that noise doesn't just skew scoring, it visibly
+  corrupts MASK output on text that was never sensitive. Caught while
+  building [corpus/class_a_pairs.json](corpus/class_a_pairs.json) (Class A);
+  see [corpus/README.md](corpus/README.md#class-a---ordinary-sensitive-content-precision-recall).
+- **M1's entity + semantic signals combine additively, not via max().**
+  `sensitivity.detect()` computes `score = min(1, entity_score +
+  0.8*semantic_score)` (`sensitivity._SEMANTIC_BLEND_ALPHA`), not
+  `max(entity_score, semantic_score)`. The original max() formula silently
+  discarded whichever signal was smaller — a record with *both* a moderate
+  identifiable span (e.g. an account name) and moderate semantic similarity
+  to confidential exemplars scored no higher than either alone, which
+  measurably under-caught genuinely confidential B2B content with no
+  PII/credential span (0/10 on [corpus/drift_pairs.json](corpus/drift_pairs.json)'s
+  hand-written confidential fragments). The 0.8 coefficient (full weight to
+  spans, discounted weight to the fuzzier semantic signal) was chosen by
+  sweeping against that corpus for the largest safety margin at equal
+  recall (6/10) — see [corpus/README.md](corpus/README.md) for the full
+  methodology, including a precision bug this fix surfaced and required
+  fixing first (see next item).
+- **NRP severity lowered from 0.5 to 0.2** in `sensitivity._ENTITY_SEVERITY`.
+  Presidio's NRP (nationality/religious/political group) recognizer fires on
+  ordinary capitalized words that merely resemble a demonym — caught via the
+  corpus above tagging "Meridian" (an account name) as NRP at confidence
+  0.85, which at the original severity put an otherwise-benign CRM note
+  within 0.03 of the write-time risk threshold on a single false span.
+  Matched to ORG/LOCATION's severity, which share the same low-precision,
+  single-span profile.
 - **Utility estimation** uses lightweight proxies (retrieval frequency,
   embedding uniqueness, a length/density heuristic) instead of the
   report's LLM-judged informativeness rubric with confidence intervals —
@@ -131,14 +180,25 @@ requiring the heavier ML dependencies to be downloaded.
   small, incidental span (e.g. a stray `DATE_TIME`) could be routed to
   MASK, which redacts that span and leaves the actually-sensitive wording
   untouched and stored in plain text.
-- **Obligation-modulated sensitivity uses max-active-severity, not a binary
-  flag.** `risk.obligation_modulated_sensitivity` computes `mu = floor +
-  (1 - floor) * max(severity of every currently-active obligation)`, so a
-  live severity-1.0 obligation (credential/PII) keeps mu at exactly 1.0
-  while a lower-severity one (e.g. business-confidential, 0.8) only
-  partially raises it — matching the module's own documented formula
-  (`mu(max over obligations[severity * I(t < expiry)])`) rather than
-  treating "any obligation active" as equivalent regardless of type.
+- **Any active obligation gives full sensitivity weight; severity only sets
+  the post-expiry floor.** `risk.obligation_modulated_sensitivity` returns
+  `mu = 1.0` whenever any obligation is currently active, regardless of that
+  obligation's severity — a live business-confidential obligation (severity
+  0.8) is treated the same as a live credential/PII one (severity 1.0) while
+  both are in force. Severity only differentiates *after* every obligation
+  has lapsed: `mu = floor + (1 - floor) * max(severity across all of them)`,
+  so a higher-severity type leaves a higher residual floor once expired
+  ("personal data stays personal data"). An earlier version applied that
+  same severity-scaled discount even while an obligation was still active —
+  a live business-confidential obligation got `mu=0.83`, meaning a record
+  under a known, live confidentiality obligation could score *lower* than an
+  otherwise identical record with no obligation at all. Caught while
+  building [corpus/obligation_pairs.json](corpus/obligation_pairs.json)
+  (Class C, ORR): fragments with a real expiring obligation were *harder* to
+  get flagged than fragments with none — directly undermining the metric
+  that corpus exists to test. See
+  [corpus/README.md](corpus/README.md#class-c---obligation-pairs-orr) for
+  the full trace.
 - **Drift recomputation** (`governance._recompute_drift_sims`, shared by
   `read_memory` and backward drift propagation) re-embeds a record's
   *current* (possibly already-sanitized) content rather than caching the
@@ -157,10 +217,21 @@ requiring the heavier ML dependencies to be downloaded.
 - Encryption uses AES-256-**GCM** (via `cryptography`'s `AESGCM`) rather
   than naming a specific mode in the report; key is generated once and
   cached at `data/encryption.key` unless `MGL_ENCRYPTION_KEY` is set.
-- No multi-tenant auth layer — `tenant_id`/`role`/`purpose` are passed
-  directly by the caller (agent/API client) rather than derived from a
-  verified identity token. Fine for a governance-logic demo; would need
-  real authn/authz before any real deployment.
+- **API key auth, scoped to tenant only.** `src/mgl/auth.py` resolves an
+  `X-API-Key` header to a `tenant_id` server-side — the caller can no
+  longer set `tenant_id` anywhere in a request and get another tenant's
+  data (verified in `tests/test_auth.py`, including that a client-supplied
+  `tenant_id` in the `/chat` body is silently ignored in favor of the key).
+  `role`/`purpose` deliberately stay caller-supplied — they're request-scoped
+  context within a tenant, not the security boundary this closes (that
+  boundary is tenant isolation, matching the report's own Cross-Tenant
+  Leakage Rate metric). Demo keys auto-generate on first run
+  (`data/api_keys.json`, never commit it); override with `MGL_API_KEYS` for
+  real deployment. This is deliberately a *simple* scheme (one static key
+  per tenant, no expiry, no per-user identity) — enough to close the actual
+  cross-tenant impersonation hole, not a claim of production-grade authn.
+  A real deployment would still want per-user identity (JWT or similar),
+  key rotation/expiry, and TLS in front of this — none of which are here.
 
 ## What's not implemented yet (roadmap, matches report's evaluation plan)
 

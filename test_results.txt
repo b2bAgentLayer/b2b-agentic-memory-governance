@@ -1,0 +1,59 @@
+============================= test session starts =============================
+platform win32 -- Python 3.11.0, pytest-8.3.3, pluggy-1.6.0 -- C:\Users\user\Downloads\b2b-agentic-memory-governance-master\b2b-agentic-memory-governance-master\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\user\Downloads\b2b-agentic-memory-governance-master\b2b-agentic-memory-governance-master
+plugins: anyio-4.15.1, langsmith-0.12.4
+collecting ... collected 44 items
+
+tests/test_decision.py::test_below_threshold_is_none PASSED              [  2%]
+tests/test_decision.py::test_high_risk_low_utility_is_delete PASSED      [  4%]
+tests/test_decision.py::test_high_risk_high_utility_localized_is_mask PASSED [  6%]
+tests/test_decision.py::test_high_risk_high_utility_diffuse_is_encrypt PASSED [  9%]
+tests/test_decision.py::test_high_risk_moderate_utility_is_summarize PASSED [ 11%]
+tests/test_governance.py::test_no_spans_is_diffuse PASSED                [ 13%]
+tests/test_governance.py::test_spans_covering_most_of_text_is_diffuse PASSED [ 15%]
+tests/test_governance.py::test_isolated_low_coverage_span_is_not_diffuse PASSED [ 18%]
+tests/test_governance.py::test_semantic_dominant_forces_diffuse_even_with_low_span_coverage PASSED [ 20%]
+tests/test_governance.py::test_recompute_drift_sims_uses_full_neighbor_set PASSED [ 22%]
+tests/test_governance.py::test_recompute_drift_sims_skips_encrypted_records PASSED [ 25%]
+tests/test_governance.py::test_propagate_drift_recomputes_from_full_neighbor_set PASSED [ 27%]
+tests/test_governance.py::test_propagate_drift_disallows_delete_for_never_read_records PASSED [ 29%]
+tests/test_governance.py::test_sweep_recomputes_stale_risk_for_untouched_record PASSED [ 31%]
+tests/test_governance.py::test_sweep_escalates_none_record_when_risk_crosses_threshold PASSED [ 34%]
+tests/test_governance.py::test_sweep_releases_encrypt_record_when_risk_drops_below_threshold PASSED [ 36%]
+tests/test_governance.py::test_sweep_does_not_release_mask_or_summarize_records PASSED [ 38%]
+tests/test_risk.py::test_recency_decays_with_half_life PASSED            [ 40%]
+tests/test_risk.py::test_frequency_score_monotonic PASSED                [ 43%]
+tests/test_risk.py::test_drift_score_empty_is_zero PASSED                [ 45%]
+tests/test_risk.py::test_drift_score_blends_mean_and_max PASSED          [ 47%]
+tests/test_risk.py::test_obligation_expiry_reduces_but_does_not_zero_sensitivity PASSED [ 50%]
+tests/test_risk.py::test_active_obligation_keeps_full_sensitivity PASSED [ 52%]
+tests/test_risk.py::test_any_active_obligation_keeps_full_sensitivity_regardless_of_severity PASSED [ 54%]
+tests/test_risk.py::test_one_active_obligation_gives_full_weight_even_if_another_is_expired PASSED [ 56%]
+tests/test_risk.py::test_post_expiry_floor_uses_max_severity_across_all_expired_obligations PASSED [ 59%]
+tests/test_risk.py::test_temporal_risk_score_in_bounds PASSED            [ 61%]
+tests/test_sanitize.py::test_mask_replaces_spans_with_placeholders PASSED [ 63%]
+tests/test_sanitize.py::test_mask_no_spans_returns_original PASSED       [ 65%]
+tests/test_sanitize.py::test_encrypt_decrypt_roundtrip PASSED            [ 68%]
+tests/test_sanitize.py::test_decrypt_passthrough_for_non_encrypted PASSED [ 70%]
+tests/test_sensitivity.py::test_score_combines_entity_and_semantic_additively PASSED [ 72%]
+tests/test_sensitivity.py::test_score_caps_at_one PASSED                 [ 75%]
+tests/test_sensitivity.py::test_no_signal_scores_zero PASSED             [ 77%]
+tests/test_sensitivity.py::test_presidio_entities_excludes_irrelevant_international_recognizers PASSED [ 79%]
+tests/test_sensitivity.py::test_presidio_spans_restricts_analyzer_to_allowlist PASSED [ 81%]
+tests/test_sensitivity.py::test_nrp_severity_lowered_after_precision_bug PASSED [ 84%]
+tests/test_store.py::test_all_similarities_requests_top_k_when_no_exclude PASSED [ 86%]
+tests/test_store.py::test_all_similarities_fetches_one_extra_when_excluding_self PASSED [ 88%]
+tests/test_store.py::test_all_similarities_clamps_fetch_to_collection_size PASSED [ 90%]
+tests/test_store.py::test_all_similarities_empty_collection_returns_empty PASSED [ 93%]
+tests/test_utility.py::test_nonzero_access_uses_full_weighted_formula PASSED [ 95%]
+tests/test_utility.py::test_zero_access_rescales_instead_of_capping PASSED [ 97%]
+tests/test_utility.py::test_zero_access_record_can_reach_high_utility_quadrant PASSED [100%]
+
+============================== warnings summary ===============================
+tests/test_governance.py::test_propagate_drift_disallows_delete_for_never_read_records
+  C:\Users\user\Downloads\b2b-agentic-memory-governance-master\b2b-agentic-memory-governance-master\.venv\Lib\site-packages\spacy\cli\_util.py:23: DeprecationWarning: Importing 'parser.split_arg_string' is deprecated, it will only be available in 'shell_completion' in Click 9.0.
+    from click.parser import split_arg_string
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 44 passed, 1 warning in 80.19s (0:01:20) ===================

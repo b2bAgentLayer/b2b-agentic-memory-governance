@@ -273,9 +273,94 @@ def read_memory(
     return out
 
 
-def audit_trail(record_id: str | None = None, limit: int = 200) -> list[dict]:
+def run_periodic_sweep(tenant_id: str | None = None, at: float | None = None) -> list[dict]:
+    """M10 nightly-sweep trigger: recompute risk for every active record at
+    the current time, regardless of whether anyone has read or drift-linked
+    it since it was last touched.
+
+    Without this, obligation expiry (mu decays once the last active
+    obligation lapses - risk.obligation_modulated_sensitivity) and ordinary
+    recency/exposure decay only ever surface for records someone happens to
+    read or that a new write happens to drift-link - every other record's
+    risk_score silently goes stale forever. This is the gap the on-write and
+    on-read triggers structurally can't close on their own.
+
+    Mirrors _propagate_drift's escalation for a NONE record whose risk has
+    newly crossed the threshold, and additionally releases ENCRYPT records
+    whose risk has dropped back below it: ENCRYPT is the only action that's
+    exactly reversible (ciphertext round-trips to the original text byte for
+    byte), whereas MASK/SUMMARIZE have already discarded information and are
+    intentionally never released here.
+    """
     db = get_db()
-    return db.audit_for(record_id) if record_id else db.audit_all(limit=limit)
+    now = at if at is not None else time.time()
+    n_max_cache: dict[str, int] = {}
+    updates: list[dict] = []
+
+    for rec in db.all_active(tenant_id=tenant_id):
+        n_max = n_max_cache.setdefault(rec.tenant_id, db.max_access_count(rec.tenant_id))
+        sims = _recompute_drift_sims(rec)
+        new_r = risk.temporal_risk_score(rec, n_max, sims, at=now)
+        old_r = rec.risk_score
+        rec.risk_score = new_r
+
+        if decision.needs_review(new_r) and rec.action == SanitizationAction.NONE:
+            plaintext = rec.content
+            sens = sensitivity.detect(plaintext)
+            u = utility_mod.utility_score(rec.access_count, n_max, max(sims, default=0.0), plaintext)
+            diffuse = _is_diffuse(plaintext, sens.spans, sens.semantic_dominant)
+            action = decision.select_action(new_r, u, diffuse, allow_delete=rec.access_count > 0)
+            sanitized = sanitize.apply(action, plaintext, sens.spans, sens.semantic_dominant)
+            rec.utility_score = u
+            rec.action = action
+
+            if sanitized is None:
+                store.delete(rec.id)
+                db.mark_deleted(rec.id)
+                db.log_audit(
+                    rec.id, trigger="nightly_sweep", component="sanitization_executor",
+                    risk_score=new_r, utility_score=u, action=action.value,
+                    detail="risk crossed threshold since last touch; retroactively deleted",
+                )
+            else:
+                rec.content = sanitized
+                db.upsert_record(rec)
+                store.upsert(rec.id, sanitized, store.embed(plaintext), rec.tenant_id, rec.role, rec.purpose)
+                db.log_audit(
+                    rec.id, trigger="nightly_sweep", component="risk_decision",
+                    risk_score=new_r, utility_score=u, action=action.value,
+                    detail="risk crossed threshold since last touch; retroactively sanitized",
+                )
+            updates.append({"id": rec.id, "risk_score": new_r, "action": action.value})
+
+        elif rec.action == SanitizationAction.ENCRYPT and not decision.needs_review(new_r):
+            plaintext = sanitize.decrypt(rec.content)
+            rec.content = plaintext
+            rec.action = SanitizationAction.NONE
+            db.upsert_record(rec)
+            store.upsert(rec.id, plaintext, store.embed(plaintext), rec.tenant_id, rec.role, rec.purpose)
+            db.log_audit(
+                rec.id, trigger="nightly_sweep", component="feedback_loop",
+                risk_score=new_r, action=SanitizationAction.NONE.value,
+                detail="risk dropped below threshold (obligation expiry / decay); encryption released",
+            )
+            updates.append({"id": rec.id, "risk_score": new_r, "action": SanitizationAction.NONE.value})
+
+        elif abs(new_r - old_r) > 1e-3:
+            db.upsert_record(rec)
+            db.log_audit(
+                rec.id, trigger="nightly_sweep", component="temporal_risk_score",
+                risk_score=new_r, action=rec.action.value,
+                detail="risk recomputed (recency/exposure decay or obligation expiry)",
+            )
+            updates.append({"id": rec.id, "risk_score": new_r, "action": rec.action.value})
+
+    return updates
+
+
+def audit_trail(record_id: str | None = None, limit: int = 200, tenant_id: str | None = None) -> list[dict]:
+    db = get_db()
+    return db.audit_for(record_id, tenant_id=tenant_id) if record_id else db.audit_all(limit=limit, tenant_id=tenant_id)
 
 
 def list_records(tenant_id: str | None = None) -> list[MemoryRecord]:

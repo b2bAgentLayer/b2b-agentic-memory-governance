@@ -154,19 +154,48 @@ class Database:
             )
             self._conn.commit()
 
-    def audit_for(self, record_id: str) -> list[dict]:
+    def audit_for(self, record_id: str, tenant_id: str | None = None) -> list[dict]:
+        """tenant_id, when given, scopes this to records owned by that
+        tenant (via a join - records.tenant_id survives soft-delete, only
+        content is nulled, so deleted records' history is still scoped
+        correctly). Returns empty rather than another tenant's entries if
+        record_id belongs to a different tenant - used by the API layer so
+        an authenticated caller can't snoop another tenant's audit trail by
+        guessing/knowing a record id."""
         with self._lock:
-            cur = self._conn.execute(
-                "SELECT * FROM audit_log WHERE record_id=? ORDER BY seq ASC", (record_id,)
-            )
+            if tenant_id:
+                cur = self._conn.execute(
+                    """
+                    SELECT audit_log.* FROM audit_log
+                    JOIN records ON audit_log.record_id = records.id
+                    WHERE audit_log.record_id=? AND records.tenant_id=?
+                    ORDER BY seq ASC
+                    """,
+                    (record_id, tenant_id),
+                )
+            else:
+                cur = self._conn.execute(
+                    "SELECT * FROM audit_log WHERE record_id=? ORDER BY seq ASC", (record_id,)
+                )
             rows = cur.fetchall()
         return [dict(r) for r in rows]
 
-    def audit_all(self, limit: int = 200) -> list[dict]:
+    def audit_all(self, limit: int = 200, tenant_id: str | None = None) -> list[dict]:
         with self._lock:
-            cur = self._conn.execute(
-                "SELECT * FROM audit_log ORDER BY seq DESC LIMIT ?", (limit,)
-            )
+            if tenant_id:
+                cur = self._conn.execute(
+                    """
+                    SELECT audit_log.* FROM audit_log
+                    JOIN records ON audit_log.record_id = records.id
+                    WHERE records.tenant_id=?
+                    ORDER BY seq DESC LIMIT ?
+                    """,
+                    (tenant_id, limit),
+                )
+            else:
+                cur = self._conn.execute(
+                    "SELECT * FROM audit_log ORDER BY seq DESC LIMIT ?", (limit,)
+                )
             rows = cur.fetchall()
         return [dict(r) for r in rows]
 

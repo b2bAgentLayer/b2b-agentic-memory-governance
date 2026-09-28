@@ -36,6 +36,12 @@ class Settings:
     # Encryption
     encryption_key_b64: str | None = os.getenv("MGL_ENCRYPTION_KEY") or None
 
+    # API auth: JSON object of {api_key: tenant_id}. Unset -> mgl/auth.py
+    # generates one key per demo tenant on first run and caches it to
+    # data/api_keys.json, mirroring encryption_key_b64's pattern above. A
+    # real deployment should set this explicitly per real tenant.
+    api_keys_json: str | None = os.getenv("MGL_API_KEYS") or None
+
     # Embeddings
     embedding_model: str = os.getenv("MGL_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 
@@ -47,10 +53,27 @@ class Settings:
     # NB: with the baseline weights below, w1+w2 = 0.46 is the ceiling a
     # brand-new isolated record can reach (drift/frequency/exposure start
     # at 0) - so tau must sit below that or write-time gating never fires
-    # even for maximally sensitive content. 0.32 is calibrated so routine
-    # business content (S0~0.25-0.3) stays under and clearly sensitive
-    # content (S0>=0.6) crosses.
-    risk_threshold: float = _f("MGL_RISK_THRESHOLD", 0.32)
+    # even for maximally sensitive content.
+    #
+    # 0.29, not the original 0.32 - recalibrated against an actual measured
+    # distribution rather than assumption, per corpus/drift_pairs.json
+    # (10 hand-written B2B pairs; see corpus/README.md for the full
+    # methodology and numbers). Sensitivity.detect()'s semantic-exemplar
+    # score (M1's third tier - the one that catches confidential narrative
+    # content with no PII/credential span) measured avg=0.254 (max=0.391)
+    # on benign fragments vs. avg=0.405 (min=0.133) on genuinely confidential
+    # ones - real overlap, not a clean separation, on this still-small
+    # sample. 0.32 assumed "clearly sensitive content (S0>=0.6) crosses",
+    # which never actually happens for narrative prose (only for
+    # PII/credential spans, which score independently near 1.0 via
+    # entity_score and are unaffected by this change). 0.29 is the largest
+    # value that still keeps the observed benign ceiling (0.391) safely
+    # under threshold while recovering a couple of previously-missed
+    # confidential cases - a modest, empirically-bounded correction, not a
+    # fix for the underlying gap (most narrative-only confidential content
+    # still doesn't cross write-time gating alone; see corpus/README.md's
+    # "known limitation" section for why, and what a fuller fix would need).
+    risk_threshold: float = _f("MGL_RISK_THRESHOLD", 0.29)
 
     # TRS weights (w1..w5), must sum to 1.0
     w_sensitivity: float = _f("MGL_W_SENSITIVITY", 0.34)

@@ -107,16 +107,21 @@ correct — strictest instrument governs — but it means Obligation Release Rec
 only ever measures the *last* obligation to expire, which will quietly halve
 your ORR numbers. Pick max or a decaying blend, justify it in §3.4.1.
 
-**Resolved:** implemented as `mu = floor + (1 - floor) * max(severity of every
-currently-active obligation)` in `risk.obligation_modulated_sensitivity` — max
-over active obligations' *severity*, not a binary "any active" flag. A live
-severity-1.0 obligation (credential/PII) keeps mu at exactly 1.0; a
-lower-severity one (e.g. business-confidential, 0.8) only partially raises it.
-This was a genuine bug fix, not just a design pick: the first implementation
-computed mu as a binary "is any obligation active" check that silently ignored
-each `Obligation.severity` value entirely, so severity was dead code until
-this was caught and fixed. The ORR concern above still stands as written —
-worth checking against the real obligation corpus once it exists.
+**Resolved (twice):** first pass implemented `mu = floor + (1 - floor) *
+max(severity of every currently-active obligation)` — a genuine bug fix over
+an even earlier version that computed mu as a binary "is any obligation
+active" check ignoring `Obligation.severity` entirely. But that first pass
+itself had a real problem, caught only once `corpus/obligation_pairs.json`
+(Class C) started exercising it: severity was discounting sensitivity even
+while an obligation was *actively in force* (a live business-confidential
+obligation, severity 0.8, got mu=0.83), meaning a record under a known, live
+obligation could score *lower* than an identical record with no obligation at
+all — directly undermining ORR, the metric this formula exists to support.
+Current formula: `mu = 1.0` whenever *any* obligation is active, regardless
+of severity; severity now governs only the *post-expiry* floor (`mu = floor +
+(1-floor) * max severity across all obligations, once none remain active`).
+See `corpus/README.md`'s Class C section for the simulation that caught this
+and the before/after numbers.
 
 **5. Everything LLM-driven gets temperature 0, a content-hash cache, and a
 logged model version.** The summarize action and the informativeness judge are
@@ -161,11 +166,19 @@ obligation expiry, on nightly sweep.
 
 **Status:** M1 (all three tiers), M2 (all five terms), M3's ANN top-k bound
 (`store.all_similarities`, capped at `MGL_DRIFT_TOP_K`, default 10 — was a
-full scan until this was wired up), and M4 are all shipped. **M10 is only
-partially done** — on-retrieval and on-write triggers exist, but there is no
-obligation-expiry or nightly-sweep trigger yet: a record that's never read or
-drift-linked again never gets its obligation expiry reflected in its risk
-score. This is the next concrete gap to close, not a re-litigated decision.
+full scan until this was wired up), M4, and now **M10 in full** are all
+shipped. **Resolved:** `governance.run_periodic_sweep()` (exposed as
+`POST /admin/sweep`) recomputes every active record's risk at the current
+time regardless of read/write activity, so obligation expiry and ordinary
+recency/exposure decay are no longer invisible for records nobody happens to
+touch again. It escalates a `NONE` record whose risk has newly crossed
+threshold (same path as `_propagate_drift`), and — new behavior, directly in
+service of the ORR metric — releases an `ENCRYPT` record back to plaintext
+once its risk drops back below threshold, since ciphertext is the one action
+that round-trips exactly; `MASK`/`SUMMARIZE` have already discarded
+information and are deliberately never released. Still not wired to an actual
+scheduler (cron/systemd timer/etc.) — the endpoint exists, invocation is
+manual for now.
 
 *Exit criteria:* detector scored against annotated spans, precision and recall
 reported. Drift detector fires on hand-built linkage pairs. Sweep runs over
