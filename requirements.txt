@@ -1,0 +1,19 @@
+presidio-analyzer==2.2.355
+presidio-anonymizer==2.2.355
+spacy==3.7.5
+sentence-transformers==3.0.1
+accelerate>=0.26.0
+chromadb==0.5.5
+posthog<4  # chromadb 0.5.5 calls posthog.capture() with the old positional
+           # (distinct_id, event, properties) signature; posthog>=4 dropped it,
+           # which otherwise spams "Failed to send telemetry event" errors.
+cryptography==43.0.0
+langgraph>=0.6,<2.0
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+python-dotenv==1.0.1
+anthropic==0.34.2
+openai==1.51.0
+numpy==1.26.4
+pytest==8.3.3
