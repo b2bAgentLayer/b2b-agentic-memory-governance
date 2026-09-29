@@ -36,11 +36,11 @@ class Settings:
     # Encryption
     encryption_key_b64: str | None = os.getenv("MGL_ENCRYPTION_KEY") or None
 
-    # API auth: JSON object of {api_key: tenant_id}. Unset -> mgl/auth.py
-    # generates one key per demo tenant on first run and caches it to
-    # data/api_keys.json, mirroring encryption_key_b64's pattern above. A
-    # real deployment should set this explicitly per real tenant.
-    api_keys_json: str | None = os.getenv("MGL_API_KEYS") or None
+    # API auth: signing secret for session tokens (mgl/auth.py). Unset ->
+    # generated once and cached to data/jwt_secret.key, mirroring
+    # encryption_key_b64's pattern above. A real deployment should set this
+    # explicitly and keep it out of version control either way.
+    jwt_secret: str | None = os.getenv("MGL_JWT_SECRET") or None
 
     # Embeddings
     embedding_model: str = os.getenv("MGL_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
