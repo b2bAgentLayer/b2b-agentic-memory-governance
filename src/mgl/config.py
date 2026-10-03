@@ -103,6 +103,18 @@ class Settings:
         default_factory=lambda: {"tenant": 1.0, "role": 0.5, "purpose": 0.25}
     )
 
+    # Roles allowed to decrypt an ENCRYPT record, even within its own
+    # tenant. Everyone else gets the same "[ENCRYPTED - ACCESS DENIED]"
+    # treatment a different tenant gets - role is no longer purely
+    # informational for this one action. MASK/SUMMARIZE/NONE records are
+    # unaffected (their content is already fixed regardless of who reads
+    # it). Comma-separated via MGL_PRIVILEGED_ROLES.
+    privileged_roles: set = field(
+        default_factory=lambda: set(
+            r.strip() for r in os.getenv("MGL_PRIVILEGED_ROLES", "account_manager").split(",") if r.strip()
+        )
+    )
+
     # How many nearest neighbours to inspect for drift / exposure checks
     drift_top_k: int = int(os.getenv("MGL_DRIFT_TOP_K", "10"))
 

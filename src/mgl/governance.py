@@ -259,7 +259,15 @@ def read_memory(
         )
 
         if record.action == SanitizationAction.ENCRYPT:
-            content = sanitize.decrypt(record.content) if record.tenant_id == tenant_id else "[ENCRYPTED - ACCESS DENIED]"
+            # Same tenant is necessary but no longer sufficient: role must
+            # also be in the privileged set (default: account_manager).
+            # Everyone else within the tenant gets the same denial a
+            # different tenant would get - a deliberate extension beyond
+            # role being purely informational, scoped to this one action
+            # since it's the only one whose original content still exists
+            # to protect (MASK/SUMMARIZE have already discarded theirs).
+            allowed = record.tenant_id == tenant_id and role in settings.privileged_roles
+            content = sanitize.decrypt(record.content) if allowed else "[ENCRYPTED - ACCESS DENIED]"
         else:
             content = record.content
 
