@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS audit_log (
     component TEXT NOT NULL,
     detail TEXT
 );
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 """
 
 
@@ -198,6 +207,28 @@ class Database:
                 )
             rows = cur.fetchall()
         return [dict(r) for r in rows]
+
+    def create_user(self, user_id: str, username: str, password_hash: str, tenant_id: str, role: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO users (id, username, password_hash, tenant_id, role, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (user_id, username, password_hash, tenant_id, role, time.time()),
+            )
+            self._conn.commit()
+
+    def get_user_by_username(self, username: str) -> dict | None:
+        with self._lock:
+            cur = self._conn.execute("SELECT * FROM users WHERE username=?", (username,))
+            row = cur.fetchone()
+        return dict(row) if row else None
+
+    def user_count(self) -> int:
+        with self._lock:
+            cur = self._conn.execute("SELECT COUNT(*) AS c FROM users")
+            return int(cur.fetchone()["c"])
 
     def close(self) -> None:
         with self._lock:

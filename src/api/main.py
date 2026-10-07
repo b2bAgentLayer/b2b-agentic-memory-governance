@@ -2,15 +2,16 @@
 
 Run with:  uvicorn api.main:app --reload --app-dir src
 
-Every route below except / and /health requires an X-API-Key header,
-resolved to a tenant_id by mgl.auth.resolve_tenant. tenant_id is no longer
-accepted from the caller anywhere - it's derived entirely from the verified
-key, closing the cross-tenant impersonation gap the README used to flag as
-a known simplification. role/purpose stay caller-supplied; see mgl/auth.py
-for why that boundary was drawn where it was.
+POST /auth/login with {username, password} returns a session token. Every
+route below except /, /health, and /auth/login requires
+Authorization: Bearer <token>, verified by mgl.auth.get_current_user.
+tenant_id and role both come from the verified user - the caller can no
+longer set either in a request and get another tenant's data. purpose stays
+caller-supplied; see mgl/auth.py for why that boundary was drawn there.
 """
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -20,9 +21,16 @@ from pydantic import BaseModel
 
 from agent.graph import run_agent
 from mgl import governance
-from mgl.auth import get_or_create_api_keys, resolve_tenant
+from mgl.auth import authenticate, create_access_token, get_current_user, seed_demo_users_if_empty
 
-app = FastAPI(title="B2B Agentic Memory Governance", version="0.1.0")
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    seed_demo_users_if_empty()
+    yield
+
+
+app = FastAPI(title="B2B Agentic Memory Governance", version="0.1.0", lifespan=_lifespan)
 
 _STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
@@ -31,6 +39,35 @@ app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 @app.get("/")
 def dashboard() -> FileResponse:
     return FileResponse(_STATIC_DIR / "index.html")
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    username: str
+    tenant_id: str
+    role: str
+
+
+@app.post("/auth/login", response_model=LoginResponse)
+def login(req: LoginRequest) -> LoginResponse:
+    user = authenticate(req.username, req.password)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    token = create_access_token(user["id"], user["username"], user["tenant_id"], user["role"])
+    return LoginResponse(
+        access_token=token, username=user["username"], tenant_id=user["tenant_id"], role=user["role"]
+    )
+
+
+@app.get("/auth/me")
+def me(user: dict = Depends(get_current_user)):
+    return user
 
 
 class ChatRequest(BaseModel):
@@ -46,14 +83,14 @@ class ChatResponse(BaseModel):
 
 
 @app.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest, tenant_id: str = Depends(resolve_tenant)) -> ChatResponse:
-    reply = run_agent(req.message, tenant_id, req.role, req.purpose)
+def chat(req: ChatRequest, user: dict = Depends(get_current_user)) -> ChatResponse:
+    reply = run_agent(req.message, user["tenant_id"], req.role, req.purpose)
     return ChatResponse(response=reply.response, intent=reply.intent, meta=reply.meta)
 
 
 @app.get("/admin/records")
-def list_records(tenant_id: str = Depends(resolve_tenant)):
-    records = governance.list_records(tenant_id=tenant_id)
+def list_records(user: dict = Depends(get_current_user)):
+    records = governance.list_records(tenant_id=user["tenant_id"])
     return [
         {
             "id": r.id, "tenant_id": r.tenant_id, "role": r.role, "purpose": r.purpose,
@@ -66,29 +103,17 @@ def list_records(tenant_id: str = Depends(resolve_tenant)):
 
 
 @app.get("/admin/audit")
-def audit_log(tenant_id: str = Depends(resolve_tenant), record_id: str | None = None, limit: int = 200):
-    return governance.audit_trail(record_id=record_id, limit=limit, tenant_id=tenant_id)
+def audit_log(user: dict = Depends(get_current_user), record_id: str | None = None, limit: int = 200):
+    return governance.audit_trail(record_id=record_id, limit=limit, tenant_id=user["tenant_id"])
 
 
 @app.post("/admin/sweep")
-def run_sweep(tenant_id: str = Depends(resolve_tenant)):
+def run_sweep(user: dict = Depends(get_current_user)):
     """M10 nightly-sweep trigger, exposed for manual/cron invocation until a
     real scheduler is wired up. Recomputes risk for every active record in
     the caller's own tenant so obligation expiry and recency/exposure decay
     are reflected even for records nobody has read or drift-linked since."""
-    return governance.run_periodic_sweep(tenant_id=tenant_id)
-
-
-@app.get("/admin/dev/keys")
-def dev_keys():
-    """DEV-ONLY convenience endpoint: returns the demo tenant->API-key
-    mapping so the dashboard can act as any of the built-in demo tenants
-    without the developer manually copying keys out of server logs or
-    data/api_keys.json. Deliberately unauthenticated - this is a local
-    demo tool, not a deployment. Remove this route (and switch to
-    MGL_API_KEYS-provisioned real keys) before exposing this API beyond
-    localhost."""
-    return {tenant: key for key, tenant in get_or_create_api_keys().items()}
+    return governance.run_periodic_sweep(tenant_id=user["tenant_id"])
 
 
 @app.get("/health")

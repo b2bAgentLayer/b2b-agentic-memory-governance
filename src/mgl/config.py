@@ -39,11 +39,11 @@ class Settings:
     # Encryption
     encryption_key_b64: str | None = os.getenv("MGL_ENCRYPTION_KEY") or None
 
-    # API auth: JSON object of {api_key: tenant_id}. Unset -> mgl/auth.py
-    # generates one key per demo tenant on first run and caches it to
-    # data/api_keys.json, mirroring encryption_key_b64's pattern above. A
-    # real deployment should set this explicitly per real tenant.
-    api_keys_json: str | None = os.getenv("MGL_API_KEYS") or None
+    # API auth: signing secret for session tokens (mgl/auth.py). Unset ->
+    # generated once and cached to data/jwt_secret.key, mirroring
+    # encryption_key_b64's pattern above. A real deployment should set this
+    # explicitly and keep it out of version control either way.
+    jwt_secret: str | None = os.getenv("MGL_JWT_SECRET") or None
 
     # Embeddings
     embedding_model: str = os.getenv("MGL_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
@@ -104,6 +104,18 @@ class Settings:
     # Cross-boundary severity weights by boundary type
     exposure_beta: dict = field(
         default_factory=lambda: {"tenant": 1.0, "role": 0.5, "purpose": 0.25}
+    )
+
+    # Roles allowed to decrypt an ENCRYPT record, even within its own
+    # tenant. Everyone else gets the same "[ENCRYPTED - ACCESS DENIED]"
+    # treatment a different tenant gets - role is no longer purely
+    # informational for this one action. MASK/SUMMARIZE/NONE records are
+    # unaffected (their content is already fixed regardless of who reads
+    # it). Comma-separated via MGL_PRIVILEGED_ROLES.
+    privileged_roles: set = field(
+        default_factory=lambda: set(
+            r.strip() for r in os.getenv("MGL_PRIVILEGED_ROLES", "account_manager").split(",") if r.strip()
+        )
     )
 
     # How many nearest neighbours to inspect for drift / exposure checks

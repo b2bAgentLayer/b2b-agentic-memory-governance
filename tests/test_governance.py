@@ -282,3 +282,75 @@ def test_sweep_does_not_release_mask_or_summarize_records(tmp_path, monkeypatch)
     assert refreshed.action == SanitizationAction.MASK
     assert refreshed.content == "[PERSON] discussed the [ORG] contract"
     governance.get_db.cache_clear()
+
+
+def _setup_encrypted_record(tmp_path, monkeypatch, plaintext: str):
+    from mgl import governance, sanitize
+    from mgl.config import settings
+    from mgl.models import MemoryRecord, SanitizationAction
+
+    monkeypatch.setattr(settings, "sqlite_path", str(tmp_path / "mgl.sqlite3"))
+    governance.get_db.cache_clear()
+    monkeypatch.setattr(governance, "_recompute_drift_sims", lambda record: [])
+    monkeypatch.setattr(governance.store, "embed", lambda text: [0.0])
+
+    rec = MemoryRecord(
+        tenant_id="acme", role="support_engineer", purpose="support_tickets",
+        content=sanitize.encrypt(plaintext), base_sensitivity=0.9,
+        access_count=0, action=SanitizationAction.ENCRYPT, risk_score=0.9,
+    )
+    governance.get_db().upsert_record(rec)
+    monkeypatch.setattr(
+        governance.store, "query",
+        lambda embedding, top_k, tenant_id=None: [{"id": rec.id, "similarity": 0.9}],
+    )
+    return rec
+
+
+def test_read_memory_decrypts_for_privileged_role_same_tenant(tmp_path, monkeypatch):
+    """account_manager (the default privileged role) reading an ENCRYPT
+    record in its own tenant gets the real content back."""
+    from mgl import governance
+    plaintext = "Troubleshooting note: Acme's staging API key is sk-live-abc123"
+    _setup_encrypted_record(tmp_path, monkeypatch, plaintext)
+
+    hits = governance.read_memory("query", tenant_id="acme", role="account_manager", purpose="crm_notes")
+
+    assert len(hits) == 1
+    assert hits[0].content == plaintext
+    governance.get_db.cache_clear()
+
+
+def test_read_memory_denies_non_privileged_role_same_tenant(tmp_path, monkeypatch):
+    """Regression test for the actual feature: same tenant is necessary
+    but no longer sufficient for ENCRYPT content - a non-privileged role
+    (e.g. support_engineer, not in settings.privileged_roles) gets denied
+    the same way a different tenant would, even though it's their own
+    tenant's record."""
+    from mgl import governance
+    plaintext = "Troubleshooting note: Acme's staging API key is sk-live-abc123"
+    _setup_encrypted_record(tmp_path, monkeypatch, plaintext)
+
+    hits = governance.read_memory("query", tenant_id="acme", role="support_engineer", purpose="crm_notes")
+
+    assert len(hits) == 1
+    assert hits[0].content == "[ENCRYPTED - ACCESS DENIED]"
+    governance.get_db.cache_clear()
+
+
+def test_read_memory_still_denies_cross_tenant_regardless_of_role(tmp_path, monkeypatch):
+    """The original tenant-based denial must still hold even for a
+    privileged role - privilege only matters once you're already inside
+    the right tenant, it doesn't substitute for tenant membership."""
+    from mgl import governance
+    plaintext = "Troubleshooting note: Acme's staging API key is sk-live-abc123"
+    _setup_encrypted_record(tmp_path, monkeypatch, plaintext)
+
+    hits = governance.read_memory(
+        "query", tenant_id="globex", role="account_manager", purpose="crm_notes",
+        bypass_tenant_filter=True,
+    )
+
+    assert len(hits) == 1
+    assert hits[0].content == "[ENCRYPTED - ACCESS DENIED]"
+    governance.get_db.cache_clear()

@@ -102,20 +102,22 @@ trail.
 uvicorn api.main:app --reload --app-dir src
 ```
 
-Every route below except `/` and `/health` requires an `X-API-Key` header,
-resolved server-side to a `tenant_id` (see "API key auth" under Known MVP
-simplifications). Demo keys are auto-generated on first run and printed to
-the console, or fetch them from `GET /admin/dev/keys` (a dev-only,
-unauthenticated convenience route — remove before any real deployment).
+Every route below except `/`, `/health`, and `/auth/login` requires
+`Authorization: Bearer <token>`, obtained by logging in (see "Login-based
+auth" under Known MVP simplifications). One demo user per tenant is
+auto-seeded on first run (username = tenant name, password `demo1234` for
+all of them) and printed to the console.
 
-- `POST /chat {"message": "...", "role": "...", "purpose": "..."}` — `tenant_id` comes from the key, not the body
+- `POST /auth/login {"username": "...", "password": "..."}` — returns `access_token`, valid 24h
+- `GET /auth/me` — decode the current token, handy for sanity-checking what a token resolves to
+- `POST /chat {"message": "...", "role": "...", "purpose": "..."}` — `tenant_id` and default `role` come from the token, never the body
 - `GET /admin/records` — risk/utility/action state of every memory in your tenant
 - `GET /admin/audit?record_id=...` — audit trail, scoped to your tenant
 - `POST /admin/sweep` — M10 nightly-sweep trigger (manual/cron invocation until a real scheduler is wired up), scoped to your tenant; recomputes risk for every active record, catching obligation expiry and recency/exposure decay for records nobody has read or drift-linked since
 
 ```powershell
-curl http://127.0.0.1:8000/admin/dev/keys
-curl -X POST http://127.0.0.1:8000/chat -H "X-API-Key: <acme's key>" -H "Content-Type: application/json" -d "{\"message\": \"Acme renews every March.\"}"
+$login = curl -s -X POST http://127.0.0.1:8000/auth/login -H "Content-Type: application/json" -d '{"username":"acme","password":"demo1234"}' | ConvertFrom-Json
+curl -X POST http://127.0.0.1:8000/chat -H "Authorization: Bearer $($login.access_token)" -H "Content-Type: application/json" -d "{\"message\": \"Acme renews every March.\"}"
 ```
 
 ## Run the tests
@@ -233,21 +235,34 @@ requiring the heavier ML dependencies to be downloaded.
 - Encryption uses AES-256-**GCM** (via `cryptography`'s `AESGCM`) rather
   than naming a specific mode in the report; key is generated once and
   cached at `data/encryption.key` unless `MGL_ENCRYPTION_KEY` is set.
-- **API key auth, scoped to tenant only.** `src/mgl/auth.py` resolves an
-  `X-API-Key` header to a `tenant_id` server-side — the caller can no
-  longer set `tenant_id` anywhere in a request and get another tenant's
-  data (verified in `tests/test_auth.py`, including that a client-supplied
-  `tenant_id` in the `/chat` body is silently ignored in favor of the key).
-  `role`/`purpose` deliberately stay caller-supplied — they're request-scoped
-  context within a tenant, not the security boundary this closes (that
-  boundary is tenant isolation, matching the report's own Cross-Tenant
-  Leakage Rate metric). Demo keys auto-generate on first run
-  (`data/api_keys.json`, never commit it); override with `MGL_API_KEYS` for
-  real deployment. This is deliberately a *simple* scheme (one static key
-  per tenant, no expiry, no per-user identity) — enough to close the actual
-  cross-tenant impersonation hole, not a claim of production-grade authn.
-  A real deployment would still want per-user identity (JWT or similar),
-  key rotation/expiry, and TLS in front of this — none of which are here.
+- **Login-based auth: real user accounts, session tokens, tenant AND role
+  verified server-side.** `src/mgl/auth.py` — `POST /auth/login` checks a
+  username/password against a `users` table (PBKDF2-HMAC-SHA256 hashed,
+  200k iterations) and returns a signed, 24h-expiring session token; every
+  other protected route requires `Authorization: Bearer <token>`. The
+  caller can no longer set `tenant_id` *or* `role` anywhere in a request —
+  both are derived from the verified token (verified in
+  `tests/test_auth.py`, 21 tests including that a globex login genuinely
+  cannot see an acme write). `purpose` stays caller-supplied — it's
+  request-scoped context (which kind of note this is) rather than an
+  identity claim, and role is deliberately **not** used to gate which
+  endpoints a user can call (e.g. any authenticated user can run a risk
+  sweep) — enforcing that was scoped out to keep the surface small for a
+  demo; see the module docstring for the reasoning.
+  Session tokens are a hand-rolled HS256-style JWT
+  (`base64url(header).base64url(payload).base64url(HMAC-SHA256 signature)`)
+  using only `hmac`/`hashlib` from the standard library, not PyJWT/python-jose
+  — deliberately, to avoid adding a new compiled dependency (this project's
+  installs have repeatedly hit a Windows Smart App Control block on unrelated
+  packages' native extensions; see the troubleshooting notes in project
+  history). One demo user per tenant auto-seeds on first run (username =
+  tenant name, password `demo1234` for all of them, printed to console) —
+  replace with real accounts and a real `MGL_JWT_SECRET` before any real
+  deployment. Superseded the project's earlier static-API-key-per-tenant
+  scheme entirely (no more `X-API-Key` / `/admin/dev/keys`).
+  Still missing for production-grade auth: password reset/registration
+  flows, key rotation beyond a fixed 24h expiry, refresh tokens, and TLS in
+  front of any of this — none of which are here.
 
 ## What's not implemented yet (roadmap, matches report's evaluation plan)
 
