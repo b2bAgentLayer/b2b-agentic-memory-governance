@@ -12,10 +12,10 @@ Produces:
 from __future__ import annotations
 
 import re
-import time
 from dataclasses import dataclass
 from functools import lru_cache
 
+from . import clock
 from .models import Obligation
 
 # --- Regex recognizers for credential-like content (Presidio's built-ins
@@ -233,7 +233,11 @@ def _dedupe(spans: list[SensitivitySpan]) -> list[SensitivitySpan]:
 _SEMANTIC_BLEND_ALPHA = 0.8
 
 
-def detect(text: str, default_obligation_days: float = 365) -> SensitivityResult:
+def detect(text: str, default_obligation_days: float = 365, semantic_tier: bool = True) -> SensitivityResult:
+    """semantic_tier=False (evaluation condition C1): skip the semantic-
+    exemplar scoring tier entirely, so detection is regex + Presidio +
+    spaCy NER only - "a plain PII filter," isolating what the semantic
+    tier contributes over that baseline."""
     spans = _dedupe(_presidio_spans(text) + _regex_spans(text) + _spacy_spans(text))
 
     # Confidence-weighted max over spans, times entity-severity multiplier
@@ -242,7 +246,7 @@ def detect(text: str, default_obligation_days: float = 365) -> SensitivityResult
         severity = _ENTITY_SEVERITY.get(s.label, 0.3)
         entity_score = max(entity_score, s.confidence * severity)
 
-    semantic = _semantic_score(text)
+    semantic = _semantic_score(text) if semantic_tier else 0.0
     # Additive, not max(): a record with *both* a moderate entity span and
     # moderate semantic similarity to confidential exemplars is more likely
     # sensitive than either signal alone suggests - max() was silently
@@ -272,7 +276,7 @@ def detect(text: str, default_obligation_days: float = 365) -> SensitivityResult
                 Obligation(
                     kind="business_confidential",
                     severity=0.8,
-                    expires_at=time.time() + default_obligation_days * 86400,
+                    expires_at=clock.now() + default_obligation_days * 86400,
                 )
             )
 

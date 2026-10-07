@@ -22,27 +22,15 @@ import json
 import os
 import sys
 import tempfile
-import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from mgl import decision, risk, sensitivity  # noqa: E402
 from mgl.config import settings  # noqa: E402
-from mgl.models import MemoryRecord  # noqa: E402
+from _pipeline_checks import flagged_alone as _check_flagged_alone  # noqa: E402,F401
 
 _PAIRS_PATH = Path(__file__).parent / "drift_pairs.json"
-
-
-def _check_flagged_alone(text: str) -> bool:
-    """Would write_memory flag this text at write time, in complete
-    isolation (no drift links, no access history)? Mirrors write_memory's
-    own write-time TRS computation without touching the embedding backend."""
-    now = time.time()
-    sens = sensitivity.detect(text)
-    record = MemoryRecord(base_sensitivity=sens.score, obligations=sens.obligations, created_at=now, last_accessed_at=now)
-    r = risk.temporal_risk_score(record, n_max=1, similarities_above_threshold=[], at=now)
-    return decision.needs_review(r)
 
 
 def _embedding_backend_available() -> bool:

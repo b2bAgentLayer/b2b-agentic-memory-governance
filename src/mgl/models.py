@@ -1,10 +1,11 @@
 """Data model for a governed memory record (module M1-M10 shared schema)."""
 from __future__ import annotations
 
-import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
+
+from . import clock
 
 
 class SanitizationAction(str, Enum):
@@ -46,8 +47,8 @@ class MemoryRecord:
     base_sensitivity: float = 0.0  # S0(m): initial sensitivity from M1
     obligations: list[Obligation] = field(default_factory=list)
 
-    created_at: float = field(default_factory=time.time)
-    last_accessed_at: float = field(default_factory=time.time)
+    created_at: float = field(default_factory=clock.now)
+    last_accessed_at: float = field(default_factory=clock.now)
     access_count: int = 0
 
     # Cumulative cross-boundary exposure events: list of (weight, timestamp)

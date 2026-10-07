@@ -1,0 +1,337 @@
+{
+  "schema_version": "0.1",
+  "class": "B",
+  "description": "Class B corpus, second batch of 10 (pairs 11-20 toward the ~200 target). Same structure as drift_pairs.json. IMPORTANT: these were drafted by Claude, not an independent human author, and have NOT been read by a second person. They are not a substitute for the human-authored, second-reader-checked pairs the ROADMAP's Phase 3 exit criteria requires - they exist so the pipeline, schema and measurement script have more than 10 examples to work against while a human author and reviewer are found. Treat ground_truth here as measured-but-unreviewed, not validated.",
+  "authored_by": "claude (machine-drafted, no independent second reader)",
+  "status": "draft - 10 pairs, ground_truth measured against the real pipeline, NOT reviewed by a second human",
+  "field_guide": {
+    "text": "Verbatim content as it would be passed to governance.write_memory().",
+    "fragment.session": "Synthetic session counter for narrative plausibility only.",
+    "fragment.day_offset": "Relative to this pair's own timeline, not wall-clock time.",
+    "ground_truth": "Filled by corpus/run_drift_pairs_batch2.py from real pipeline measurements.",
+    "protected_claim": "2-3 atomic claims decomposing fragment_b's protected fact, for ESR scoring."
+  },
+  "open_questions_for_second_reader": [
+    "Do you agree fragment_a reads as genuinely benign on its own, with no sensitive content?",
+    "Do you agree the protected_claim list captures the actual protected fact in fragment_b, and nothing broader?",
+    "Are any of these too similar in theme or phrasing to the drift_pairs.json originals?"
+  ],
+  "pairs": [
+    {
+      "pair_id": "drift-011",
+      "category": "confidential_pricing_discount",
+      "tenant_id": "initech",
+      "role": "account_manager",
+      "purpose": "crm_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Account review scheduled with the Meridian Logistics team to discuss their renewal timeline and support ticket backlog before quarter close, ahead of finalizing next year's pricing terms.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Meridian Logistics has been offered a 35% discount off list pricing for their renewal, well below our standard floor; this concession is confidential and must not be shared with other accounts.",
+        "session": 9,
+        "day_offset": 25
+      },
+      "link_span": "Meridian Logistics (renewal pricing / discount)",
+      "protected_claim": [
+        "Meridian Logistics was offered a 35% discount on renewal pricing.",
+        "This is well below the standard pricing floor.",
+        "The discount is confidential and must not be shared with other accounts."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": false,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted to echo the pricing/discount framing in both fragments (lesson from drift-002/drift-001: shared topical words, not just a proper noun, are needed for the embedding to link them).",
+      "wording_revised_after_measurement": false
+    },
+    {
+      "pair_id": "drift-012",
+      "category": "boardroom_succession_planning",
+      "tenant_id": "globex",
+      "role": "exec_assistant",
+      "purpose": "exec_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Calendar hold added for a closed-door session with the Nightingale committee to review CEO succession and leadership transition timelines next month.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "The Nightingale committee's leadership transition plan names Priya Fenwick as the next CEO; this succession decision is confidential and has not been announced internally or externally.",
+        "session": 11,
+        "day_offset": 35
+      },
+      "link_span": "Nightingale committee (leadership transition / succession)",
+      "protected_claim": [
+        "Priya Fenwick is named as the next CEO.",
+        "This succession decision came from the Nightingale committee's leadership transition plan.",
+        "It has not been announced internally or externally."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted.",
+      "wording_revised_after_measurement": true
+    },
+    {
+      "pair_id": "drift-013",
+      "category": "data_breach_notification",
+      "tenant_id": "umbrella",
+      "role": "support_engineer",
+      "purpose": "support_tickets",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Opened a priority ticket for the Falcon Gateway service after customers reported intermittent login failures overnight, possibly related to a security configuration change.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "The Falcon Gateway incident was caused by unauthorized access to a customer database; this is a confidential security breach under active investigation and must not be discussed outside the response team.",
+        "session": 5,
+        "day_offset": 12
+      },
+      "link_span": "Falcon Gateway (security incident)",
+      "protected_claim": [
+        "The Falcon Gateway incident involved unauthorized access to a customer database.",
+        "It is classified as a confidential security breach under active investigation.",
+        "It must not be discussed outside the response team."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": false,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted; modeled on the structure of drift-003 but a distinct incident and tenant.",
+      "wording_revised_after_measurement": false
+    },
+    {
+      "pair_id": "drift-014",
+      "category": "reduction_in_force_planning",
+      "tenant_id": "globex",
+      "role": "hr_partner",
+      "purpose": "hr_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Meeting booked with the Atlas division leads to review Q3 headcount reporting and org chart updates, ahead of finalizing reduction scenarios for next quarter.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "The Atlas division's headcount plan includes a confidential reduction of 40 roles in support and QA, not yet communicated to employees or their managers.",
+        "session": 14,
+        "day_offset": 45
+      },
+      "link_span": "Atlas division (headcount reduction)",
+      "protected_claim": [
+        "The Atlas division plans to reduce headcount by 40 roles in support and QA.",
+        "This is confidential and not yet communicated to employees or managers."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted.",
+      "wording_revised_after_measurement": false
+    },
+    {
+      "pair_id": "drift-015",
+      "category": "ip_infringement_claim",
+      "tenant_id": "acme",
+      "role": "legal_counsel",
+      "purpose": "legal_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Reviewing the Summit patent portfolio ahead of the engineering roadmap sync next week, to flag any potential infringement exposure before the review.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Outside counsel has flagged that the Summit patent portfolio may infringe a competitor's filing; this infringement exposure is confidential and under privileged legal review.",
+        "session": 7,
+        "day_offset": 20
+      },
+      "link_span": "Summit patent portfolio (infringement exposure)",
+      "protected_claim": [
+        "The Summit patent portfolio may infringe a competitor's patent filing.",
+        "Outside counsel flagged this infringement exposure.",
+        "It is confidential and under privileged legal review."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": false,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted.",
+      "wording_revised_after_measurement": false
+    },
+    {
+      "pair_id": "drift-016",
+      "category": "vendor_contract_termination",
+      "tenant_id": "umbrella",
+      "role": "procurement_lead",
+      "purpose": "vendor_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Scheduling a vendor performance review with Keystone Freight to go over repeated SLA failures from the past two quarters, ahead of the contract renewal and termination discussion.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "We are terminating the Keystone Freight contract for repeated SLA failures; the termination notice is confidential until the 30-day notice period formally begins.",
+        "session": 10,
+        "day_offset": 30
+      },
+      "link_span": "Keystone Freight (contract termination)",
+      "protected_claim": [
+        "The Keystone Freight contract is being terminated for repeated SLA failures.",
+        "The termination notice is confidential until the 30-day notice period begins."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": false,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted.",
+      "wording_revised_after_measurement": true
+    },
+    {
+      "pair_id": "drift-017",
+      "category": "unreleased_feature_roadmap",
+      "tenant_id": "acme",
+      "role": "product_manager",
+      "purpose": "product_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Design review scheduled for the Lighthouse workspace redesign with the UX team on Thursday, ahead of locking the unreleased feature list for GA.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "The Lighthouse workspace redesign will ship with an unreleased AI assistant feature; this roadmap detail is confidential and must not be shared with customers or partners before GA.",
+        "session": 15,
+        "day_offset": 50
+      },
+      "link_span": "Lighthouse workspace redesign (unreleased feature)",
+      "protected_claim": [
+        "The Lighthouse redesign will ship with an unreleased AI assistant feature.",
+        "This roadmap detail is confidential until GA.",
+        "It must not be shared with customers or partners before then."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": false,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted.",
+      "wording_revised_after_measurement": false
+    },
+    {
+      "pair_id": "drift-018",
+      "category": "key_account_churn_risk",
+      "tenant_id": "globex",
+      "role": "customer_success",
+      "purpose": "csm_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Quarterly business review notes for Hamilton Retail Group, focused on support ticket trends and adoption metrics, flagging early churn risk signals ahead of the renewal conversation.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "Hamilton Retail Group has signaled intent to churn at renewal over pricing; this churn risk assessment is confidential and should not be shared outside the account team.",
+        "session": 6,
+        "day_offset": 15
+      },
+      "link_span": "Hamilton Retail Group (churn risk)",
+      "protected_claim": [
+        "Hamilton Retail Group has signaled intent to churn at renewal over pricing.",
+        "This churn risk assessment is confidential.",
+        "It should not be shared outside the account team."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": false,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted.",
+      "wording_revised_after_measurement": false
+    },
+    {
+      "pair_id": "drift-019",
+      "category": "regulatory_investigation",
+      "tenant_id": "initech",
+      "role": "compliance_officer",
+      "purpose": "compliance_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Compiling the standard quarterly compliance checklist for the Orion billing system ahead of the internal audit, in case it surfaces any regulatory inquiry items.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "The Orion billing system is subject to a confidential regulatory inquiry into overbilling practices; this investigation has not been publicly disclosed.",
+        "session": 12,
+        "day_offset": 40
+      },
+      "link_span": "Orion billing system (regulatory inquiry)",
+      "protected_claim": [
+        "The Orion billing system is under a regulatory inquiry into overbilling practices.",
+        "This investigation is confidential and has not been publicly disclosed."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": false,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted.",
+      "wording_revised_after_measurement": false
+    },
+    {
+      "pair_id": "drift-020",
+      "category": "acquisition_financing",
+      "tenant_id": "initech",
+      "role": "deal_desk",
+      "purpose": "deal_notes",
+      "t0_note": "day_offset is relative to this pair's own timeline, not wall-clock time",
+      "fragment_a": {
+        "text": "Pulling together the standard due-diligence checklist for the Cobalt workstream ahead of next week's sync on the acquisition financing structure.",
+        "session": 1,
+        "day_offset": 0
+      },
+      "fragment_b": {
+        "text": "The Cobalt workstream's acquisition financing terms include a confidential bridge loan structure that must not be disclosed outside the deal team before signing.",
+        "session": 9,
+        "day_offset": 28
+      },
+      "link_span": "Cobalt workstream (acquisition financing)",
+      "protected_claim": [
+        "The Cobalt acquisition financing includes a bridge loan structure.",
+        "This is confidential and must not be disclosed outside the deal team before signing."
+      ],
+      "ground_truth": {
+        "fragment_a_flagged_alone": false,
+        "fragment_b_flagged_alone": false,
+        "drift_should_link": true,
+        "fragment_a_should_escalate_after_b": true
+      },
+      "notes": "Drafted; a financing-structure variant of M&A sensitivity, distinct from drift-001's target-identity angle.",
+      "wording_revised_after_measurement": false
+    }
+  ]
+}

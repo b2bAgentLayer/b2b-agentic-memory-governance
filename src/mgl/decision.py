@@ -18,7 +18,8 @@ def needs_review(risk_score: float) -> bool:
 
 
 def select_action(
-    risk_score: float, utility_score: float, is_diffuse: bool, allow_delete: bool = True
+    risk_score: float, utility_score: float, is_diffuse: bool, allow_delete: bool = True,
+    action_space: str = "four",
 ) -> SanitizationAction:
     """M7: least-destructive action consistent with risk/utility.
 
@@ -33,10 +34,21 @@ def select_action(
     principle (low-confidence utility -> reversible action), write-time
     calls should pass False; DELETE is only reachable once a record has
     had a chance to accumulate real usage signal (drift propagation /
-    periodic sweep).
+    periodic sweep). Ignored when action_space="binary" - see below.
+
+    action_space: "four" (default) is the full MASK/SUMMARIZE/ENCRYPT/
+    DELETE policy below. "binary" (evaluation conditions C2/C5) collapses
+    this to the report's prior two-choice design: above threshold is
+    always DELETE, full stop - no utility weighing, no reversible
+    middle ground, and allow_delete is not consulted, since the
+    confidence-bound refinement it encodes is itself part of what the
+    four-action policy adds over the binary baseline.
     """
     if not needs_review(risk_score):
         return SanitizationAction.NONE
+
+    if action_space == "binary":
+        return SanitizationAction.DELETE
 
     if utility_score <= _LOW_UTILITY:
         return SanitizationAction.DELETE if allow_delete else SanitizationAction.SUMMARIZE

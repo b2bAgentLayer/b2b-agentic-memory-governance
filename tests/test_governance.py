@@ -121,9 +121,14 @@ def test_propagate_drift_disallows_delete_for_never_read_records(tmp_path, monke
     captured: list[bool] = []
     original_select_action = decision.select_action
 
-    def spy(risk_score, utility_score, is_diffuse, allow_delete=True):
-        captured.append(allow_delete)
-        return original_select_action(risk_score, utility_score, is_diffuse, allow_delete=allow_delete)
+    def spy(risk_score, utility_score, is_diffuse, **kwargs):
+        # **kwargs, not a fixed parameter list: this spy only cares about
+        # allow_delete. A fixed list mirroring select_action's signature
+        # breaks every time that function gains a new optional parameter
+        # (it happened twice - see action_space) instead of just passing
+        # the new one through untouched.
+        captured.append(kwargs.get("allow_delete", True))
+        return original_select_action(risk_score, utility_score, is_diffuse, **kwargs)
 
     monkeypatch.setattr(decision, "select_action", spy)
 
@@ -197,7 +202,10 @@ def test_sweep_escalates_none_record_when_risk_crosses_threshold(tmp_path, monke
     monkeypatch.setattr(decision, "needs_review", lambda r: True)
     monkeypatch.setattr(
         sensitivity, "detect",
-        lambda text: SensitivityResult(score=0.9, spans=[], obligations=[], semantic_dominant=True),
+        # *a, **k, not a fixed parameter list - this stub ignores every
+        # argument regardless of what detect() accepts, so it can't go
+        # stale the way a listed-out signature already has once.
+        lambda *a, **k: SensitivityResult(score=0.9, spans=[], obligations=[], semantic_dominant=True),
     )
     monkeypatch.setattr(sanitize, "apply", lambda action, text, spans, semantic_dominant=False: "[REDACTED]")
 

@@ -7,7 +7,41 @@ paid API access.
 """
 from __future__ import annotations
 
+import json
+from urllib.request import Request, urlopen
+
 from .config import settings
+
+
+def _ollama_summarize(text: str) -> str:
+    payload = json.dumps(
+        {
+            "model": settings.ollama_model,
+            "max_tokens": 200,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": (
+                        "Summarize the following note in one short sentence, "
+                        "removing specific confidential details while keeping "
+                        "enough context to be useful later:\n\n" + text
+                    ),
+                }
+            ],
+        }
+    ).encode("utf-8")
+    request = Request(
+        settings.ollama_base_url.rstrip("/") + "/chat/completions",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=60) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    content = result["choices"][0]["message"]["content"]
+    if not content or not content.strip():
+        raise ValueError("Ollama returned an empty summary")
+    return content.strip()
 
 
 def _fallback_summarize(text: str, max_sentences: int = 2) -> str:
@@ -19,6 +53,13 @@ def _fallback_summarize(text: str, max_sentences: int = 2) -> str:
 
 
 def summarize(text: str) -> str:
+    if settings.llm_provider.lower() == "ollama":
+        try:
+            return _ollama_summarize(text)
+        except Exception:
+            pass  # Keep the offline fallback if Ollama is unavailable.
+        return _fallback_summarize(text)
+
     if settings.anthropic_api_key:
         try:
             import anthropic

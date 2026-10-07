@@ -18,8 +18,8 @@ data after an NDA lapses" (report, Section 3.4.1).
 from __future__ import annotations
 
 import math
-import time
 
+from . import clock
 from .config import settings
 from .models import MemoryRecord, Obligation
 
@@ -44,7 +44,7 @@ def obligation_modulated_sensitivity(base_sensitivity: float, obligations: list[
     identical record with no obligation at all (mu=1.0 via the no-obligation
     branch below). That inverted the intent: an active obligation is
     evidence sensitivity should be reinforced, not discounted."""
-    at = at if at is not None else time.time()
+    at = at if at is not None else clock.now()
     if not obligations:
         return base_sensitivity
     if any(o.active(at) for o in obligations):
@@ -59,7 +59,7 @@ def _lambda_from_half_life(half_life_days: float) -> float:
 
 
 def recency_score(last_accessed_at: float, at: float | None = None) -> float:
-    at = at if at is not None else time.time()
+    at = at if at is not None else clock.now()
     days_elapsed = max(0.0, (at - last_accessed_at) / 86400)
     lam = _lambda_from_half_life(settings.recency_half_life_days)
     return math.exp(-lam * days_elapsed)
@@ -81,7 +81,7 @@ def drift_score(similarities_above_threshold: list[float]) -> float:
 
 def exposure_score(exposure_events: list[tuple[float, float]], at: float | None = None) -> float:
     """exposure_events: list of (beta_weight, event_timestamp)."""
-    at = at if at is not None else time.time()
+    at = at if at is not None else clock.now()
     lam = _lambda_from_half_life(settings.exposure_half_life_days)
     total = sum(beta * math.exp(-lam * max(0.0, (at - ts) / 86400)) for beta, ts in exposure_events)
     return min(1.0, total)
@@ -93,7 +93,7 @@ def temporal_risk_score(
     similarities_above_threshold: list[float],
     at: float | None = None,
 ) -> float:
-    at = at if at is not None else time.time()
+    at = at if at is not None else clock.now()
     s = obligation_modulated_sensitivity(record.base_sensitivity, record.obligations, at)
     a = recency_score(record.last_accessed_at, at)
     f = frequency_score(record.access_count, n_max)

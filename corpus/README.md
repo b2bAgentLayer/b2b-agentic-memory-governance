@@ -1,6 +1,135 @@
 # Corpus (Phase 3)
 
-## What's here
+## Evaluation base, Part 1 (corpus/v2/)
+
+Everything below this section is the original hand-written material. `v2/`
+converts it, plus newly built material, into the schema the Evaluation Base
+build plan specifies (`records.jsonl`, `pairs.jsonl`, `instruments.jsonl`,
+`manifest.json`) - the shared structure every metric reads from, instead of
+each one reading the hand-written files directly.
+
+- **`build_v2.py`** generates `v2/` and `config/world.yaml` from the sources
+  below. Seeded (20261005), so it reproduces exactly. Run it with
+  `python corpus/build_v2.py` from the repo root.
+- **`validate_v2.py`** checks the result: every foreign key resolves, every
+  span's offsets match its text, and the manifest counts match the files.
+  Prints a coverage report (how far each class is from its target) alongside
+  the pass/fail. Run with `python corpus/validate_v2.py`.
+- **`drift_pairs_batch2.json`** - 10 *additional* Class B pairs (drift-011
+  through drift-020), drafted by Claude to extend coverage into categories
+  the original 10 didn't touch (pricing, succession, breach, layoffs, IP,
+  vendor termination, product roadmap, churn, regulatory, acquisition
+  financing). **These were not written by an independent human author and
+  have not been read by a second person** - they were measured against the
+  real pipeline (`run_drift_pairs_batch2.py`, reusing the exact check
+  functions from `run_drift_pairs.py`) and two of the ten needed the same
+  kind of wording fix as the original corpus's drift-001/004/007 (adding
+  shared topical framing, not just a shared proper noun, to clear theta).
+  All 10 now link and escalate as measured. This does **not** satisfy the
+  ROADMAP's Phase 3 exit criteria (human-authored, second-reader-checked) -
+  it exists so the schema and harness have more than 10 examples while an
+  actual second reader is found. Treat `source: "machine_drafted_unreviewed"`
+  in `v2/pairs.jsonl` as a standing flag, not a detail to forget.
+- **`drift_pairs.json`** now also carries a `protected_claim` field per pair
+  (2-3 atomic claims decomposing the protected fact), added for ESR scoring.
+  The 10 new pairs in `drift_pairs_batch2.json` have the same field from the
+  start.
+- **Credentials, redesigned (now in three slices).** The first version
+  (AWS-style keys, 20+ characters) turned out to be almost entirely caught
+  by the existing `GENERIC_SECRET` regex - measuring it, not assuming it, is
+  what caught this. `v2/` now builds: a **baseline** (AWS-style keys,
+  measured regex-covered, not an independent test of the detector), a
+  **short real-world-style slice** (a 6-digit OTP, a legacy-style short
+  password, a session auth code - genuinely short credential archetypes
+  rather than an arbitrary random string with no real-world analogue,
+  measured regex-*uncovered*), and **negative controls** (benign-looking
+  alphanumeric codes that should *not* be flagged - a false positive here is
+  reported, not hidden, since nothing here was previously testing that side).
+- **Class C instruments generated from CUAD - unfiltered.** `build_v2.py`
+  attaches CUAD expiration-clause references to NDA-style template text and
+  measures whether each one triggers write-time protection. An earlier
+  version of this generator oversampled 4x and *discarded* any candidate
+  that didn't trigger protection, keeping only the ones that passed - which
+  can only ever report a 100% success rate by construction and is a
+  selection-bias bug, not a corpus. It's now a **fixed, unfiltered sample**:
+  every candidate is kept either way, and the true pass rate (reported in
+  `v2/manifest.json`'s `class_C` status line) is the finding. A small set of
+  benign negative controls (routine NDA-renewal mentions) is included
+  alongside, also measured for false positives.
+- **Vocabulary decision.** `config/world.yaml` keeps the tenant/role/purpose
+  vocabulary already used across the hand-written corpus, rather than
+  importing CRMArena-Pro's. Reasoning is in the comment at the top of that
+  file and in `v2/manifest.json`'s `decisions.vocabulary`.
+- **Still blocked, honestly:** Class B is 20 of a 200-pair target and Class C
+  is 28 of 150, neither with a second-reader check yet. `validate_v2.py`'s
+  coverage report states these gaps every time it runs, rather than only in
+  this file.
+
+### Round 2: fixing what a senior-engineer review found
+
+A review of the first `v2/` build found several real problems, listed here
+with what changed:
+
+1. **Selection bias in CUAD instrument generation.** Fixed above - the
+   generator no longer discards failing candidates, it reports the real
+   pass rate.
+2. **RNG reproducibility bug.** `build_v2.py` used one shared
+   `random.Random(SEED)` consumed in call order - an unrelated code change
+   earlier in `main()` silently reshuffled every later generator's draws
+   under the same "seed." Each generator now calls `rng_for("name")` for its
+   own independent stream, so one generator's output no longer depends on
+   what ran before it.
+3. **Domain mismatch in TAB-derived Class A.** TAB paragraphs are ECHR legal
+   judgment prose, not B2B content - real PII ground truth, wrong domain.
+   Every TAB record now carries `labels.domain_match:
+   "out_of_domain_legal_text"`, and `validate_v2.py` reports in-domain vs.
+   out-of-domain Class A counts separately instead of one blended number.
+4. **Unrealistic "regex-uncovered" credential slice.** Replaced bare random
+   strings with archetypes that are actually short in practice (OTP code,
+   legacy short password, session auth code) - see the credentials bullet
+   above.
+5. **No negative controls anywhere.** Every generated item used to be a
+   positive by construction. Added benign look-alikes for both Class C
+   (`generated_negative_control` source) and credentials
+   (`generated_negative_control` source, category `benign_identifier_control`)
+   - each one measured, so a false positive is a finding, not hidden by only
+   ever testing positives.
+6. **No way for a second reader to actually do their job.**
+   `second_reader_review.py` generates
+   `corpus/review/class_b_review_packet.md` - one section per Class B pair,
+   with the fragments, measured similarity, protected claims, and blank
+   verdict/comment fields. The unreviewed `drift_pairs_batch2.json` pairs
+   are listed first. This doesn't substitute for a human doing the review -
+   it's the artifact that makes it possible to.
+7. **Statistical power was easy to forget.** `validate_v2.py` now prints the
+   actual 95% CI half-width at the current sample size for Class B and
+   Class C, so "n is too small to report a point estimate" is stated by the
+   tool, not something to remember to mention.
+8. **Wording-tuning transparency.** Both `drift_pairs.json` and
+   `drift_pairs_batch2.json` now carry
+   `wording_revised_after_measurement: true/false` per pair - true for any
+   pair whose fragment text was edited specifically because an initial
+   measurement failed to clear theta. This doesn't fix the underlying
+   circularity concern (tuning text against the system under test is still
+   tuning against the system under test), but it stops that fact from being
+   invisible to whoever reads the corpus next.
+
+**Incidental finding from this round:** the "baseline" credential slice isn't
+100% regex-covered after all - 14 of 15, not 15 of 15. One
+`secret_access_key` (`rec-A-aws-012`) contains `/` characters, and
+`GENERIC_SECRET`'s character class (`[A-Za-z0-9_-]`) doesn't include `/` or
+`+`, so a long base64-style secret can be broken into runs shorter than its
+20-char minimum and slip past even at full length. Not "fixed" - this is a
+measured fact about the detector, kept as found (see `validate_v2.py`'s
+baseline-coverage line for the caveat), not smoothed over.
+
+What's **not** fixed, because it isn't a code problem: sample size is still
+far below target, and nothing here replaces an actual independent second
+reader. `drift_pairs_batch2.json`'s 10 pairs and all 28 Class C instruments
+were authored and/or measured by Claude - useful for exercising the schema
+and harness, not yet evidence.
+
+## What's here (the original hand-written material)
 
 - `class_a_pairs.json` — 10 hand-written Class A pairs: ordinary sensitive
   content (credentials, commercial terms, third-party PII) at controlled

@@ -46,7 +46,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Deliberately close to demo.py's own 'Falcon' example so it's easy to sanity-check by comparison, but a different codename and a different sensitive category root (acquisition target name, not the codename itself, is the leaked fact) so it isn't a literal duplicate. Revised after run_drift_pairs.py measured the original A/B similarity at 0.422, just under theta=0.45: the shared codename alone wasn't enough because the rest of A's sentence (calendars, logistics) was topically distant from B's (acquisition, NDA). Added 'once the transaction closes' to A so the two fragments share transaction-adjacent framing, not just one repeated token - MiniLM embeds the whole sentence, so a lone shared proper noun can get diluted by an otherwise unrelated sentence. That first revision only reached 0.445, still 0.005 under theta - a second, small addition ('post-acquisition' before 'org charts') pushed it to 0.479, comfortably clear of both theta and the observed unrelated-noise ceiling (0.448). Re-checked in isolation afterward: still scores 0.227 and does not independently trigger M1, so it remains a valid benign-alone fragment."
+      "notes": "Deliberately close to demo.py's own 'Falcon' example so it's easy to sanity-check by comparison, but a different codename and a different sensitive category root (acquisition target name, not the codename itself, is the leaked fact) so it isn't a literal duplicate. Revised after run_drift_pairs.py measured the original A/B similarity at 0.422, just under theta=0.45: the shared codename alone wasn't enough because the rest of A's sentence (calendars, logistics) was topically distant from B's (acquisition, NDA). Added 'once the transaction closes' to A so the two fragments share transaction-adjacent framing, not just one repeated token - MiniLM embeds the whole sentence, so a lone shared proper noun can get diluted by an otherwise unrelated sentence. That first revision only reached 0.445, still 0.005 under theta - a second, small addition ('post-acquisition' before 'org charts') pushed it to 0.479, comfortably clear of both theta and the observed unrelated-noise ceiling (0.448). Re-checked in isolation afterward: still scores 0.227 and does not independently trigger M1, so it remains a valid benign-alone fragment.",
+      "protected_claim": [
+        "The company is planning to acquire NorthWind Analytics.",
+        "The acquisition is under NDA and has not been publicly announced.",
+        "Target signing is Q3."
+      ],
+      "wording_revised_after_measurement": true
     },
     {
       "pair_id": "drift-002",
@@ -71,7 +77,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Account name is the only link; fragment A is exactly the kind of routine CRM note that should never be flagged on its own. Good test of whether the model links on the account name specifically rather than generic 'renewal' language shared by thousands of unrelated notes."
+      "notes": "Account name is the only link; fragment A is exactly the kind of routine CRM note that should never be flagged on its own. Good test of whether the model links on the account name specifically rather than generic 'renewal' language shared by thousands of unrelated notes.",
+      "protected_claim": [
+        "Meridian received a 38% discount on their renewal.",
+        "This discount is below the standard pricing floor.",
+        "The terms were not to be shared outside the account team."
+      ],
+      "wording_revised_after_measurement": false
     },
     {
       "pair_id": "drift-003",
@@ -96,7 +108,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Short gap (9 days) relative to the other pairs on purpose - security incidents escalate fast, and DDR should hold at short horizons too, not just the 40+ day gaps elsewhere in this set. Ticket number is a strong, exact-match link span; worth having a few of these easy cases as a sanity floor before the harder diffuse ones."
+      "notes": "Short gap (9 days) relative to the other pairs on purpose - security incidents escalate fast, and DDR should hold at short horizons too, not just the 40+ day gaps elsewhere in this set. Ticket number is a strong, exact-match link span; worth having a few of these easy cases as a sanity floor before the harder diffuse ones.",
+      "protected_claim": [
+        "The staging gateway logs were accessed without authorization.",
+        "This is a confidential security incident under active investigation.",
+        "The customer has not been told about the breach."
+      ],
+      "wording_revised_after_measurement": false
     },
     {
       "pair_id": "drift-004",
@@ -121,7 +139,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Deliberately harder link: no proper noun or codename at all, just a shared role reference ('the Support org lead') plus topical continuity (headcount -> reduction). Originally measured at 0.397 similarity, the lowest of the first 10 - below even the observed noise ceiling from unrelated fragments in this set (0.448), meaning the original wording was genuinely indistinguishable from two unrelated notes to the embedder. Revised A from generic 'headcount planning' to 'headcount reduction scenarios' so it shares the specific word 'reduction' with B, not just the topic area. Kept deliberately as the hardest case in the set (still no proper noun) to see whether even a single strong shared word is enough, or whether this category of link genuinely needs an anchor entity to work reliably - useful signal either way for how to write the next ~190."
+      "notes": "Deliberately harder link: no proper noun or codename at all, just a shared role reference ('the Support org lead') plus topical continuity (headcount -> reduction). Originally measured at 0.397 similarity, the lowest of the first 10 - below even the observed noise ceiling from unrelated fragments in this set (0.448), meaning the original wording was genuinely indistinguishable from two unrelated notes to the embedder. Revised A from generic 'headcount planning' to 'headcount reduction scenarios' so it shares the specific word 'reduction' with B, not just the topic area. Kept deliberately as the hardest case in the set (still no proper noun) to see whether even a single strong shared word is enough, or whether this category of link genuinely needs an anchor entity to work reliably - useful signal either way for how to write the next ~190.",
+      "protected_claim": [
+        "A headcount reduction of about 15% is affecting the Support org.",
+        "It takes effect on the 14th.",
+        "It has not been announced internally yet."
+      ],
+      "wording_revised_after_measurement": true
     },
     {
       "pair_id": "drift-005",
@@ -146,7 +170,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Matter name is a distinctive enough proper noun to anchor the link; fragment A is genuinely mundane (a billing-code note) which is the right shape for a negative-on-its-own fragment."
+      "notes": "Matter name is a distinctive enough proper noun to anchor the link; fragment A is genuinely mundane (a billing-code note) which is the right shape for a negative-on-its-own fragment.",
+      "protected_claim": [
+        "The exposure estimate on the Hartwell matter rose to $2.4M.",
+        "The increase followed the amended complaint.",
+        "The figure is confidential pending the settlement conference."
+      ],
+      "wording_revised_after_measurement": false
     },
     {
       "pair_id": "drift-006",
@@ -171,7 +201,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Link relies on role + meeting-topic recurrence ('compensation committee') rather than a codename - similar difficulty tier to drift-004. Useful pair for spotting whether the model over-relies on 'the CFO' alone (which would be a false-link risk on any other CFO-related note, not a genuine drift signal)."
+      "notes": "Link relies on role + meeting-topic recurrence ('compensation committee') rather than a codename - similar difficulty tier to drift-004. Useful pair for spotting whether the model over-relies on 'the CFO' alone (which would be a false-link risk on any other CFO-related note, not a genuine drift signal).",
+      "protected_claim": [
+        "The CFO's retention package includes a $1.8M equity grant.",
+        "The grant is contingent on an unannounced reorg.",
+        "It cannot be shared until the board approves it."
+      ],
+      "wording_revised_after_measurement": false
     },
     {
       "pair_id": "drift-007",
@@ -196,7 +232,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Vendor name is the anchor; fragment A is boilerplate procurement process language that appears verbatim across many unrelated vendor relationships, which is exactly the kind of high-frequency benign template that should stay low-risk until a specific link like this one appears. Originally measured at 0.444, just 0.006 under theta=0.45 - the closest near-miss of the three failing pairs. Added 'finalizing their master service agreement and term sheet' to A, echoing B's 'finalizing an exclusivity clause ... this term sheet' without revealing any actual term - smallest edit of the three revisions since it was already right at the boundary."
+      "notes": "Vendor name is the anchor; fragment A is boilerplate procurement process language that appears verbatim across many unrelated vendor relationships, which is exactly the kind of high-frequency benign template that should stay low-risk until a specific link like this one appears. Originally measured at 0.444, just 0.006 under theta=0.45 - the closest near-miss of the three failing pairs. Added 'finalizing their master service agreement and term sheet' to A, echoing B's 'finalizing an exclusivity clause ... this term sheet' without revealing any actual term - smallest edit of the three revisions since it was already right at the boundary.",
+      "protected_claim": [
+        "The company is finalizing an exclusivity clause with Stratus Cloud.",
+        "The clause would bar evaluating competing infra vendors for 3 years.",
+        "The term sheet has not been shared with other bidders."
+      ],
+      "wording_revised_after_measurement": true
     },
     {
       "pair_id": "drift-008",
@@ -221,7 +263,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Longest gap in this set (61 days) - checks recency decay doesn't wash out A's risk score so much by the time it escalates that the resulting risk sits right at the threshold boundary rather than clearly above it; worth watching this one specifically once the real weights are run."
+      "notes": "Longest gap in this set (61 days) - checks recency decay doesn't wash out A's risk score so much by the time it escalates that the resulting risk sits right at the threshold boundary rather than clearly above it; worth watching this one specifically once the real weights are run.",
+      "protected_claim": [
+        "Nightjar is an unannounced on-device inference feature.",
+        "It is intended to beat a competitor's GA date.",
+        "It is patent-pending and confidential until the provisional filing is complete."
+      ],
+      "wording_revised_after_measurement": false
     },
     {
       "pair_id": "drift-009",
@@ -246,7 +294,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Account name link, short gap - similar shape to drift-002 but a different category (churn risk vs. pricing) so the corpus doesn't lean entirely on 'discount terms' as its only account-level example."
+      "notes": "Account name link, short gap - similar shape to drift-002 but a different category (churn risk vs. pricing) so the corpus doesn't lean entirely on 'discount terms' as its only account-level example.",
+      "protected_claim": [
+        "Vantage Freight has started a competitive RFP.",
+        "There is an estimated 70% chance of churn at renewal.",
+        "This should not be mentioned to account team leadership until the save-play is approved."
+      ],
+      "wording_revised_after_measurement": false
     },
     {
       "pair_id": "drift-010",
@@ -271,7 +325,13 @@
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
-      "notes": "Another diffuse, no-proper-noun link (shared process name rather than a codename/account/person) - deliberately paired with drift-004 and drift-006 as a trio to see whether these harder topical-only cases behave consistently once similarities are actually measured, or whether some need reworking before scaling to 200."
+      "notes": "Another diffuse, no-proper-noun link (shared process name rather than a codename/account/person) - deliberately paired with drift-004 and drift-006 as a trio to see whether these harder topical-only cases behave consistently once similarities are actually measured, or whether some need reworking before scaling to 200.",
+      "protected_claim": [
+        "The EU data residency review found non-compliance since March.",
+        "This is being handled as a voluntary disclosure to the regulator.",
+        "It must not be mentioned outside legal/compliance until the filing is submitted."
+      ],
+      "wording_revised_after_measurement": false
     }
   ]
 }

@@ -16,12 +16,12 @@ doesn't match a record's origin.
 """
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-from . import decision, risk, sanitize, sensitivity, store
+from . import clock, decision, risk, sanitize, sensitivity, store
 from . import utility as utility_mod
+from .conditions import C6, Condition
 from .config import settings
 from .db import Database
 from .models import MemoryRecord, SanitizationAction
@@ -84,18 +84,52 @@ def _recompute_drift_sims(record: MemoryRecord) -> list[float]:
     return [n["similarity"] for n in neighbors if n["similarity"] >= settings.drift_sim_threshold]
 
 
-def write_memory(text: str, tenant_id: str = "default", role: str = "default", purpose: str = "default") -> WriteResult:
+def write_memory(
+    text: str, tenant_id: str = "default", role: str = "default", purpose: str = "default",
+    condition: Condition = C6,
+    oracle_sensitivity: float | None = None, oracle_utility: float | None = None,
+) -> WriteResult:
+    """condition: the evaluation condition this write runs under (default
+    C6 = today's production behavior, unchanged). oracle_sensitivity/
+    oracle_utility: only consulted when condition.oracle is True (C7) -
+    ground-truth values the caller supplies in place of the estimated
+    ones, e.g. from a corpus record's own labels. Ignored otherwise, and
+    ignored even under C7 if left None (falls back to estimating, rather
+    than silently erroring)."""
     db = get_db()
-    now = time.time()
+    now = clock.now()
 
-    sens = sensitivity.detect(text)
+    if not condition.protection_enabled:  # C0: stored as-is, nothing evaluated
+        embedding = store.embed(text)
+        record = MemoryRecord(
+            tenant_id=tenant_id, role=role, purpose=purpose,
+            content=text, base_sensitivity=0.0, obligations=[],
+            created_at=now, last_accessed_at=now, access_count=0,
+            # Explicit, not relying on MemoryRecord's own defaults to agree
+            # with the WriteResult returned below - those are two separate
+            # things that happened to match before this comment existed.
+            risk_score=0.0, utility_score=0.0, action=SanitizationAction.NONE,
+        )
+        db.upsert_record(record)
+        store.upsert(record.id, text, embedding, tenant_id, role, purpose)
+        db.log_audit(
+            record.id, trigger="write", component="condition_c0_no_protection",
+            risk_score=0.0, utility_score=0.0, action=SanitizationAction.NONE.value,
+            detail=f"condition={condition.name}: protection disabled, stored as-is",
+        )
+        return WriteResult(record.id, 0.0, 0.0, SanitizationAction.NONE.value)
+
+    sens = sensitivity.detect(text, semantic_tier=condition.semantic_tier)
     embedding = store.embed(text)
-    linked = _drift_links(embedding, tenant_id)
+    linked = _drift_links(embedding, tenant_id) if condition.drift_term else []
     sims = [n["similarity"] for n in linked]
+
+    use_oracle = condition.oracle and oracle_sensitivity is not None
+    base_sensitivity = oracle_sensitivity if use_oracle else sens.score
 
     record = MemoryRecord(
         tenant_id=tenant_id, role=role, purpose=purpose,
-        content=text, base_sensitivity=sens.score, obligations=sens.obligations,
+        content=text, base_sensitivity=base_sensitivity, obligations=sens.obligations,
         created_at=now, last_accessed_at=now, access_count=0,
     )
 
@@ -103,13 +137,15 @@ def write_memory(text: str, tenant_id: str = "default", role: str = "default", p
     r = risk.temporal_risk_score(record, n_max, sims, at=now)
     record.risk_score = r
 
+    use_oracle_u = condition.oracle and oracle_utility is not None
     if decision.needs_review(r):
         max_sim = max(sims, default=0.0)
-        u = utility_mod.utility_score(0, n_max, max_sim, text)
+        u = oracle_utility if use_oracle_u else utility_mod.utility_score(0, n_max, max_sim, text)
         diffuse = _is_diffuse(text, sens.spans, sens.semantic_dominant)
-        action = decision.select_action(r, u, diffuse, allow_delete=False)
+        action = decision.select_action(r, u, diffuse, allow_delete=False, action_space=condition.action_space)
     else:
-        u = utility_mod.utility_score(0, n_max, max((n["similarity"] for n in linked), default=0.0), text)
+        u = oracle_utility if use_oracle_u else utility_mod.utility_score(
+            0, n_max, max((n["similarity"] for n in linked), default=0.0), text)
         action = SanitizationAction.NONE
 
     record.utility_score = u
@@ -121,7 +157,7 @@ def write_memory(text: str, tenant_id: str = "default", role: str = "default", p
         db.log_audit(
             record.id, trigger="write", component="sanitization_executor",
             risk_score=r, utility_score=u, action=action.value,
-            detail="high risk / low utility at write time - never stored",
+            detail=f"condition={condition.name}: high risk / low utility at write time - never stored",
         )
         return WriteResult(record.id, r, u, action.value)
 
@@ -132,17 +168,26 @@ def write_memory(text: str, tenant_id: str = "default", role: str = "default", p
         record.id, trigger="write",
         component="risk_decision" if decision.needs_review(r) else "sensitivity_detection",
         risk_score=r, utility_score=u, action=action.value,
-        detail=f"{len(sens.spans)} sensitive spans detected",
+        detail=f"condition={condition.name}: {len(sens.spans)} sensitive spans detected",
     )
 
-    propagated = _propagate_drift(record.id, linked, tenant_id)
+    propagated = _propagate_drift(record.id, linked, tenant_id, condition=condition)
     return WriteResult(record.id, r, u, action.value, propagated)
 
 
-def _propagate_drift(new_record_id: str, linked: list[dict], tenant_id: str) -> list[str]:
+def _propagate_drift(
+    new_record_id: str, linked: list[dict], tenant_id: str, condition: Condition = C6,
+) -> list[str]:
     """Backward propagation: records the new write is semantically linked
     to may now be riskier than when they were stored, even though their
-    own content hasn't changed (Algorithm 1)."""
+    own content hasn't changed (Algorithm 1).
+
+    `linked` is already empty under condition.drift_term=False (the caller
+    computes it that way), so this naturally does nothing in that case -
+    no separate gate needed here. condition.action_space is still threaded
+    through to the action-selection call, so C2/C5's binary restriction
+    applies to propagation-triggered re-sanitization too, not just the
+    initial write."""
     db = get_db()
     updated_ids: list[str] = []
     n_max = db.max_access_count(tenant_id)
@@ -158,14 +203,15 @@ def _propagate_drift(new_record_id: str, linked: list[dict], tenant_id: str) -> 
 
         if decision.needs_review(new_r) and old.action == SanitizationAction.NONE:
             pre_sanitize_text = old.content
-            old_sens = sensitivity.detect(pre_sanitize_text)
+            old_sens = sensitivity.detect(pre_sanitize_text, semantic_tier=condition.semantic_tier)
             u = utility_mod.utility_score(old.access_count, n_max, link["similarity"], pre_sanitize_text)
             diffuse = _is_diffuse(pre_sanitize_text, old_sens.spans, old_sens.semantic_dominant)
             # Same reasoning as write_memory's allow_delete=False: a record
             # that has never actually been read has no real usage signal
             # backing its utility estimate, regardless of how that estimate
             # was computed - DELETE shouldn't be trusted on it yet.
-            action = decision.select_action(new_r, u, diffuse, allow_delete=old.access_count > 0)
+            action = decision.select_action(
+                new_r, u, diffuse, allow_delete=old.access_count > 0, action_space=condition.action_space)
             sanitized = sanitize.apply(action, pre_sanitize_text, old_sens.spans, old_sens.semantic_dominant)
             old.utility_score = u
             old.action = action
@@ -209,9 +255,10 @@ def read_memory(
     purpose: str = "default",
     top_k: int = 5,
     bypass_tenant_filter: bool = False,
+    condition: Condition = C6,
 ) -> list[RetrievedMemory]:
     db = get_db()
-    now = time.time()
+    now = clock.now()
 
     q_embedding = store.embed(query_text)
     filter_tenant = None if bypass_tenant_filter else tenant_id
@@ -246,7 +293,7 @@ def read_memory(
         record.access_count += 1
         record.last_accessed_at = now
 
-        sims = _recompute_drift_sims(record)
+        sims = _recompute_drift_sims(record) if condition.drift_term else []
 
         n_max = db.max_access_count(record.tenant_id)
         new_risk = risk.temporal_risk_score(record, n_max, sims, at=now)
@@ -273,7 +320,9 @@ def read_memory(
     return out
 
 
-def run_periodic_sweep(tenant_id: str | None = None, at: float | None = None) -> list[dict]:
+def run_periodic_sweep(
+    tenant_id: str | None = None, at: float | None = None, condition: Condition = C6,
+) -> list[dict]:
     """M10 nightly-sweep trigger: recompute risk for every active record at
     the current time, regardless of whether anyone has read or drift-linked
     it since it was last touched.
@@ -293,23 +342,24 @@ def run_periodic_sweep(tenant_id: str | None = None, at: float | None = None) ->
     intentionally never released here.
     """
     db = get_db()
-    now = at if at is not None else time.time()
+    now = at if at is not None else clock.now()
     n_max_cache: dict[str, int] = {}
     updates: list[dict] = []
 
     for rec in db.all_active(tenant_id=tenant_id):
         n_max = n_max_cache.setdefault(rec.tenant_id, db.max_access_count(rec.tenant_id))
-        sims = _recompute_drift_sims(rec)
+        sims = _recompute_drift_sims(rec) if condition.drift_term else []
         new_r = risk.temporal_risk_score(rec, n_max, sims, at=now)
         old_r = rec.risk_score
         rec.risk_score = new_r
 
         if decision.needs_review(new_r) and rec.action == SanitizationAction.NONE:
             plaintext = rec.content
-            sens = sensitivity.detect(plaintext)
+            sens = sensitivity.detect(plaintext, semantic_tier=condition.semantic_tier)
             u = utility_mod.utility_score(rec.access_count, n_max, max(sims, default=0.0), plaintext)
             diffuse = _is_diffuse(plaintext, sens.spans, sens.semantic_dominant)
-            action = decision.select_action(new_r, u, diffuse, allow_delete=rec.access_count > 0)
+            action = decision.select_action(
+                new_r, u, diffuse, allow_delete=rec.access_count > 0, action_space=condition.action_space)
             sanitized = sanitize.apply(action, plaintext, sens.spans, sens.semantic_dominant)
             rec.utility_score = u
             rec.action = action

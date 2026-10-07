@@ -64,7 +64,23 @@ copy .env.example .env
 ```
 
 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `MGL_ENCRYPTION_KEY` in `.env` are
-all optional — sensible defaults kick in without them.
+all optional — sensible defaults kick in without them. To use a local Ollama
+model for summarization, install Ollama, download a model, and set:
+
+```powershell
+ollama pull llama3.2
+ollama serve
+```
+
+```dotenv
+MGL_LLM_PROVIDER=ollama
+MGL_OLLAMA_BASE_URL=http://localhost:11434/v1
+MGL_OLLAMA_MODEL=llama3.2
+```
+
+If Ollama is unavailable, summarization falls back to the existing extractive
+summarizer. Ollama currently handles summarization only; intent routing and
+answer synthesis retain their existing provider/fallback behavior.
 
 ## Run the demo
 
