@@ -30,6 +30,9 @@ class Settings:
     sqlite_path: str = os.getenv("MGL_SQLITE_PATH", "./data/mgl.sqlite3")
 
     # LLM (optional — falls back to rule-based logic when unset)
+    llm_provider: str = os.getenv("MGL_LLM_PROVIDER", "")
+    ollama_base_url: str = os.getenv("MGL_OLLAMA_BASE_URL", "http://localhost:11434/v1")
+    ollama_model: str = os.getenv("MGL_OLLAMA_MODEL", "llama3.2")
     anthropic_api_key: str | None = os.getenv("ANTHROPIC_API_KEY") or None
     openai_api_key: str | None = os.getenv("OPENAI_API_KEY") or None
 

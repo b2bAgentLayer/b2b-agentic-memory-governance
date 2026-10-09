@@ -28,3 +28,31 @@ def test_encrypt_decrypt_roundtrip(tmp_path, monkeypatch):
 
 def test_decrypt_passthrough_for_non_encrypted():
     assert sanitize.decrypt("plain text") == "plain text"
+
+
+def test_ollama_summarizes_through_openai_compatible_client(monkeypatch):
+    from mgl import llm
+    from mgl.config import settings
+
+    monkeypatch.setattr(settings, "llm_provider", "ollama")
+    monkeypatch.setattr(
+        llm,
+        "_ollama_summarize",
+        lambda text: "A confidential note about an acquisition.",
+    )
+
+    assert llm.summarize("Confidential acquisition details.") == (
+        "A confidential note about an acquisition."
+    )
+
+
+def test_ollama_summary_failure_uses_fallback(monkeypatch):
+    from mgl import llm
+    from mgl.config import settings
+
+    monkeypatch.setattr(settings, "llm_provider", "ollama")
+    monkeypatch.setattr(llm, "_ollama_summarize", lambda text: (_ for _ in ()).throw(RuntimeError()))
+
+    assert llm.summarize("First sentence. Second sentence.") == (
+        "First sentence. Second sentence."
+    )

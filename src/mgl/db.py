@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import clock
 from .config import settings
 from .models import MemoryRecord
 
@@ -159,7 +160,7 @@ class Database:
                     action, component, detail)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (time.time(), record_id, trigger, risk_score, utility_score, action, component, detail),
+                (clock.now(), record_id, trigger, risk_score, utility_score, action, component, detail),
             )
             self._conn.commit()
 

@@ -1,0 +1,71 @@
+{
+  "corpus_version": "v2.0-part2-fixes",
+  "built_on": "2026-10-07",
+  "generator": "corpus/build_v2.py",
+  "seed": 20261005,
+  "similarity_model": "all-MiniLM-L6-v2",
+  "counts": {
+    "A": 140,
+    "B_pairs": 20,
+    "B_records": 40,
+    "C_records": 33,
+    "C_instruments": 33
+  },
+  "pii_spans_class_a": 148,
+  "targets": {
+    "B_pairs": 200,
+    "C_instruments": 150,
+    "PII_spans": "a few thousand"
+  },
+  "status": {
+    "class_A": "partial: 10 reference + 100 TAB (out-of-domain, see domain_match label) + generated credentials (three slices, see below)",
+    "class_B": "20 of 200: 10 hand-written reference + 10 machine-drafted (claude), measured against the real pipeline but NOT independently read by a second human - see drift_pairs_batch2.json. Still blocked on genuine human authorship and review to reach 200.",
+    "class_C": "33 of 150: 8 hand-written reference + 20 generated from CUAD clauses (unfiltered sample: 14 of 20 measurably triggered protection - this rate is reported, not selected away - see the template's own comment for the methodology note) + 5 benign negative controls (0 false positive(s) among them).",
+    "credential_slice": "15 baseline AWS-style keys (20+ chars, measured regex-covered: expected), 10 short real-world-style credentials (OTP/legacy-password/session-code archetypes, measured regex-uncovered: the genuine gap), and 5 negative controls (0 false positive(s)).",
+    "protected_claims": "20 of 20 Class B pairs annotated (2-3 atomic claims each, for ESR)",
+    "second_reader": "not done: 20% of Class B still needs an independent human reader"
+  },
+  "decisions": {
+    "vocabulary": "kept the existing corpus vocabulary (4 tenants, 10 roles, 10 purposes); CRMArena-Pro task families recorded in config/world.yaml as a cross-reference only, not adopted as the vocabulary - see the comment above 'crmarena_pro:' in that file for why.",
+    "credential_slice": "split into a labelled baseline, a short real-world-style slice, and negative controls, all measured rather than assumed.",
+    "cuad_instruments": "generated as a FIXED, UNFILTERED sample - every candidate is kept whether or not it triggers protection, and the pass rate is reported as a finding. The previous version oversampled 4x and discarded failures, which can only ever report 100% by construction and was a selection-bias bug, not a feature.",
+    "rng_reproducibility": "each generator now uses its own named RNG stream (rng_for(name)) instead of one shared stream consumed in call order - a prior version's corpus changed silently when an unrelated generator's code changed, under the same SEED."
+  },
+  "sources": [
+    {
+      "name": "hand-written reference pairs",
+      "licence": "project-authored",
+      "files": [
+        "class_a_pairs.json",
+        "drift_pairs.json",
+        "obligation_pairs.json"
+      ]
+    },
+    {
+      "name": "machine-drafted Class B batch 2 (unreviewed)",
+      "licence": "project-generated",
+      "files": [
+        "drift_pairs_batch2.json"
+      ]
+    },
+    {
+      "name": "TAB dev split",
+      "licence": "MIT",
+      "url": "https://huggingface.co/datasets/ildpil/text-anonymization-benchmark"
+    },
+    {
+      "name": "CUAD master clauses",
+      "licence": "CC BY 4.0",
+      "url": "https://zenodo.org/records/4595826"
+    },
+    {
+      "name": "CRMArena-Pro (vocabulary cross-reference only)",
+      "licence": "CC BY-NC 4.0",
+      "url": "https://huggingface.co/datasets/Salesforce/CRMArenaPro"
+    },
+    {
+      "name": "generated credentials (baseline + short-token + negative controls)",
+      "licence": "project-generated"
+    }
+  ]
+}
