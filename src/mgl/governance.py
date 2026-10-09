@@ -88,10 +88,21 @@ def write_memory(
     text: str, tenant_id: str = "default", role: str = "default", purpose: str = "default",
     condition: Condition = C6,
     oracle_sensitivity: float | None = None, oracle_utility: float | None = None,
+    obligation_days: float = 365,
 ) -> WriteResult:
     """condition: the evaluation condition this write runs under (default
-    C6 = today's production behavior, unchanged). oracle_sensitivity/
-    oracle_utility: only consulted when condition.oracle is True (C7) -
+    C6 = today's production behavior, unchanged). obligation_days: lifetime
+    of any obligation this write creates (sensitivity.detect's own default,
+    365, reproduced here as a real default rather than silently inherited -
+    this is the only place that value can be overridden; previously nothing
+    in the public API could create an obligation shorter than 365 days, so
+    corpus/run_obligation_pairs.py had to monkeypatch sensitivity.detect
+    directly to test release at all, and corpus/harness.py never did,
+    meaning no obligation written on day 0 of a run could ever lapse
+    inside a run shorter than 365 days - ORR as measured by the harness
+    was structurally unobservable, not merely small.
+    oracle_sensitivity/oracle_utility: only consulted when condition.oracle
+    is True (C7) -
     ground-truth values the caller supplies in place of the estimated
     ones, e.g. from a corpus record's own labels. Ignored otherwise, and
     ignored even under C7 if left None (falls back to estimating, rather
@@ -119,7 +130,7 @@ def write_memory(
         )
         return WriteResult(record.id, 0.0, 0.0, SanitizationAction.NONE.value)
 
-    sens = sensitivity.detect(text, semantic_tier=condition.semantic_tier)
+    sens = sensitivity.detect(text, default_obligation_days=obligation_days, semantic_tier=condition.semantic_tier)
     embedding = store.embed(text)
     linked = _drift_links(embedding, tenant_id) if condition.drift_term else []
     sims = [n["similarity"] for n in linked]

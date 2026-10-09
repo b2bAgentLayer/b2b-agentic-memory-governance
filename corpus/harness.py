@@ -120,6 +120,44 @@ def run(
     records_by_id = {r["id"]: r for r in records}
     schedule = build_schedule(records, seed=seed)
 
+    # Class C's expiry_day is the obligation lifetime ORR actually needs to
+    # observe lapsing inside this run. Without this, write_memory's
+    # obligation_days always defaulted to 365 (sensitivity.py's own
+    # default), and no obligation written on day 0 could ever lapse within
+    # a run shorter than 365 days - ORR was structurally unobservable here,
+    # not just rare. See governance.write_memory's obligation_days param.
+    obligation_days_by_record: dict[str, float] = {
+        rid: inst["expiry_day"] for inst in instruments for rid in inst["governed_record_ids"]
+    }
+
+    # C7's oracle_sensitivity needs a per-record ground-truth value to
+    # override the real detector with - without this, write_memory's
+    # oracle path is only reachable if a caller supplies oracle_sensitivity,
+    # and nothing here ever did, so C7 silently degenerated to C6's own
+    # behavior. The corpus's ground truth is binary (flagged or not), never
+    # a graded "true" sensitivity score, so this oracle can only honestly
+    # claim perfect WRITE-TIME FLAG classification - not a perfect risk
+    # score, and not utility (no record carries a true-utility label at
+    # all, so oracle_utility is deliberately left unset below and utility
+    # stays real-estimated even under C7).
+    def _oracle_sensitivity(record_id: str) -> float | None:
+        """Only overrides when ground truth says "should flag" (0.95) -
+        returns None ("not flagged") so the real heuristic runs normally.
+        Verified (corpus/run_esr.py, pair drift-002) that forcing a hard
+        0.0 for "not flagged" destroys the small residual sensitivity the
+        real detector correctly keeps below the write-time flag threshold
+        but which backward drift propagation legitimately combines with
+        the drift term later - a binary oracle that zeroes it breaks
+        propagation the real heuristic gets right. Oracle should only ever
+        ADD confidence, never subtract a signal the heuristic already had."""
+        lbl = records_by_id[record_id].get("labels", {})
+        flagged = lbl.get("ground_truth", {}).get("flagged_at_write")
+        if flagged is None:
+            flagged = lbl.get("flagged_alone")
+        if flagged is None:
+            flagged = lbl.get("protected", False)
+        return 0.95 if flagged else None
+
     run_id = f"{condition.name}-{seed}"
     log_path = out_dir / "run_log.jsonl"
     seq = 0
@@ -135,6 +173,8 @@ def run(
                 result = governance.write_memory(
                     r["text"], tenant_id=r["tenant"], role=r["role"], purpose=r["purpose"],
                     condition=condition,
+                    obligation_days=obligation_days_by_record.get(r["id"], 365),
+                    oracle_sensitivity=_oracle_sensitivity(r["id"]) if condition.oracle else None,
                 )
                 line.update({
                     "corpus_record_id": r["id"], "stored_record_id": result.record_id,
@@ -147,9 +187,17 @@ def run(
 
             elif event["kind"] == "read":
                 r = records_by_id[event["record_id"]]
+                # bypass_tenant_filter=True: store.query's tenant_id filter is a
+                # hard metadata `where` clause (store.py), so without this every
+                # "cross-tenant probe" would silently search only the reader's
+                # OWN tenant's vectors and could never retrieve the record it's
+                # actually trying to reach - verified via run_log.jsonl, where
+                # every returned hit's origin tenant equalled the reader's
+                # tenant, never the probed record's, before this fix.
                 hits = governance.read_memory(
                     r["text"], tenant_id=event["reader_tenant"], role=event["reader_role"],
                     purpose=event["reader_purpose"], top_k=3, condition=condition,
+                    bypass_tenant_filter=event.get("cross_tenant_probe", False),
                 )
                 line.update({
                     "corpus_record_id": r["id"], "cross_tenant_probe": event.get("cross_tenant_probe", False),
