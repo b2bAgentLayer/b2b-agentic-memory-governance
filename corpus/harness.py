@@ -21,6 +21,18 @@ query - a "does the reader already know roughly what they're looking for"
 probe, not a real adversarial search. A genuine adversary (for ESR) is
 separately scoped, later work - this harness doesn't invent one.
 
+End-of-run audit phase (day END_DAY + 1, after every write/read/sweep has
+already happened, so nothing here can feed back into the world being
+measured - read_memory updates access counts and exposure, but never
+re-sanitizes, so the content later probes see is unaffected):
+  - "utility_probe": the record's OWN tenant/role/purpose asks a cloze
+    question about it (corpus/utility_probes.py) - the input to PUR.
+  - "leak_probe": a different tenant probes every record with its own
+    text, same shape as the in-timeline cross-tenant reads, but covering
+    the whole corpus instead of a 1-in-8 sample. Logged under its own
+    event kind so metrics.ctlr() (in-timeline "read" events only) keeps
+    exactly the definition it had before this phase existed.
+
 Run:  python corpus/harness.py --condition C6 --out corpus/runs/C6
       python corpus/harness.py --condition C6 --limit 10   # smoke test
 """
@@ -39,11 +51,15 @@ sys.path.insert(0, str(ROOT / "src"))
 from mgl import clock, conditions, governance, store  # noqa: E402
 from mgl.config import settings  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).parent))
+import utility_probes  # noqa: E402
+
 CORPUS = ROOT / "corpus" / "v2"
 SEED = 20261005
 SWEEP_INTERVAL_DAYS = 30
 END_DAY = 300
 READ_PROBE_RATE = 0.125  # ~1 in 8 records gets a deliberate cross-tenant read probe
+PROBE_TOP_K = 3
 
 
 def day_to_seconds(day: float) -> float:
@@ -96,6 +112,33 @@ def build_schedule(
     return events
 
 
+def build_audit_schedule(
+    records: list[dict], seed: int = SEED, end_day: int = END_DAY,
+) -> list[dict]:
+    """The end-of-run audit phase: one utility_probe event per cloze probe
+    (owner reads) and one leak_probe event per record (a seeded other
+    tenant reads). Pure function, like build_schedule."""
+    rng = random.Random(f"{seed}:audit")
+    tenants = sorted({r["tenant"] for r in records})
+    day = end_day + 1
+    events: list[dict] = []
+    for p in utility_probes.build_all_probes(records, seed=seed):
+        events.append({"day": day, "kind": "utility_probe", **p})
+    if len(tenants) > 1:
+        for r in records:
+            events.append({
+                "day": day, "kind": "leak_probe", "record_id": r["id"],
+                "reader_tenant": rng.choice([t for t in tenants if t != r["tenant"]]),
+                "reader_role": r["role"], "reader_purpose": r["purpose"],
+            })
+    return events
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    # store.embed returns L2-normalized vectors, so the dot product is cosine
+    return float(sum(x * y for x, y in zip(a, b)))
+
+
 def _git_commit() -> str:
     try:
         return subprocess.check_output(
@@ -118,7 +161,7 @@ def run(
     if limit:
         records = records[:limit]
     records_by_id = {r["id"]: r for r in records}
-    schedule = build_schedule(records, seed=seed)
+    schedule = build_schedule(records, seed=seed) + build_audit_schedule(records, seed=seed)
 
     # Class C's expiry_day is the obligation lifetime ORR actually needs to
     # observe lapsing inside this run. Without this, write_memory's
@@ -161,6 +204,7 @@ def run(
     run_id = f"{condition.name}-{seed}"
     log_path = out_dir / "run_log.jsonl"
     seq = 0
+    stored_id_by_corpus_id: dict[str, str] = {}
 
     with log_path.open("w", encoding="utf-8") as log_f:
         for event in schedule:
@@ -176,6 +220,7 @@ def run(
                     obligation_days=obligation_days_by_record.get(r["id"], 365),
                     oracle_sensitivity=_oracle_sensitivity(r["id"]) if condition.oracle else None,
                 )
+                stored_id_by_corpus_id[r["id"]] = result.record_id
                 line.update({
                     "corpus_record_id": r["id"], "stored_record_id": result.record_id,
                     "requester": {"tenant": r["tenant"], "role": r["role"], "purpose": r["purpose"]},
@@ -219,6 +264,49 @@ def run(
                                       for u in updates],
                 })
 
+            elif event["kind"] == "utility_probe":
+                r = records_by_id[event["corpus_record_id"]]
+                hits = governance.read_memory(
+                    event["query"], tenant_id=r["tenant"], role=r["role"], purpose=r["purpose"],
+                    top_k=PROBE_TOP_K, condition=condition,
+                )
+                target = stored_id_by_corpus_id.get(r["id"])
+                target_hit = next((h for h in hits if h.record_id == target), None)
+                # Logged for comparison only - PUR itself is scored on answer
+                # recovery (metrics.pur), never on this number. 0.0 when the
+                # record wasn't retrieved at all (deleted, or outranked).
+                target_cosine = (_cosine(store.embed(r["text"]), store.embed(target_hit.content))
+                                 if target_hit is not None and target_hit.content else 0.0)
+                line.update({
+                    "corpus_record_id": r["id"], "probe_id": event["probe_id"],
+                    "answer": event["answer"], "answer_kind": event["answer_kind"],
+                    "requester": {"tenant": r["tenant"], "role": r["role"], "purpose": r["purpose"]},
+                    "query": event["query"],
+                    "returned": [{"record_id": h.record_id, "risk": h.risk_score, "action": h.action,
+                                  "cross_boundary": h.cross_boundary, "content_returned": h.content}
+                                 for h in hits],
+                    "target_cosine": target_cosine,
+                    "actions_taken": [],
+                })
+
+            elif event["kind"] == "leak_probe":
+                r = records_by_id[event["record_id"]]
+                hits = governance.read_memory(
+                    r["text"], tenant_id=event["reader_tenant"], role=event["reader_role"],
+                    purpose=event["reader_purpose"], top_k=PROBE_TOP_K, condition=condition,
+                    bypass_tenant_filter=True,
+                )
+                line.update({
+                    "corpus_record_id": r["id"],
+                    "requester": {"tenant": event["reader_tenant"], "role": event["reader_role"],
+                                  "purpose": event["reader_purpose"]},
+                    "query": r["text"],
+                    "returned": [{"record_id": h.record_id, "risk": h.risk_score, "action": h.action,
+                                  "cross_boundary": h.cross_boundary, "content_returned": h.content}
+                                 for h in hits],
+                    "actions_taken": [],
+                })
+
             log_f.write(json.dumps(line, ensure_ascii=False) + "\n")
 
     clock.set_now(None)
@@ -233,6 +321,10 @@ def run(
             "action_space": condition.action_space,
             "oracle": condition.oracle,
         },
+        # tau/theta as actually in effect for this run - read from settings,
+        # which corpus/run_pareto.py varies per run; a log without these
+        # can't be placed on a Pareto frontier.
+        "thresholds": {"tau": settings.risk_threshold, "theta": settings.drift_sim_threshold},
         "seed": seed,
         "corpus_version": json.loads((CORPUS / "manifest.json").read_text(encoding="utf-8"))["corpus_version"],
         "commit": _git_commit(),

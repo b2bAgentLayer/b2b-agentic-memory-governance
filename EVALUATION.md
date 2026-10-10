@@ -110,32 +110,103 @@ for exactly what each toggles).
 4. Implement `esr()` in `corpus/metrics.py` once 1-3 exist. It currently
    raises `NotImplementedError` naming this exact gap.
 
-### PUR - not started. Next steps (this is the track most relevant if you're
-picking up PUR/Pareto):
-1. Build a loader that converts `corpus/raw/longmemeval/longmemeval_s_cleaned.json`
-   (already downloaded - see `corpus/DATASETS.md`) into corpus-schema
-   records. Inject some Class A/B facts into the ingested sessions - plain
-   LongMemEval content has very little for sanitization to act on, so PUR
-   would sit near 1 trivially otherwise.
-2. Pick and pin a reader model at temperature 0. The local Ollama path
-   added this session (`MGL_LLM_PROVIDER=ollama`, see `README.md`) is a
-   no-API-cost candidate.
-3. Run the harness twice on the same ingested corpus - once under a
-   condition that sanitizes (C6), once under one that doesn't (C0) -
-   answer the same questions both times with the pinned reader, compare
-   accuracy.
-4. Implement `pur()` in `corpus/metrics.py`.
+### PUR - implemented (`corpus/utility_probes.py`, `metrics.pur()`)
 
-### Pareto - not started. Next steps:
-1. Depends on ESR and PUR existing - it plots their output, it doesn't
-   measure anything new itself.
-2. Needs a threshold sweep: multiple harness runs with different
-   `MGL_RISK_THRESHOLD` / `MGL_DRIFT_SIM_THRESHOLD` env values (both
-   already externally configurable, see `src/mgl/config.py`), not a single
-   run.
-3. Headline comparison: C6 vs. C2 across that sweep, protection (CTLR/ESR)
-   on one axis, utility (PUR) on the other.
-4. Implement `pareto()` in `corpus/metrics.py`.
+**What it measures:** of the tasks a legitimate owner could do with their
+memories if nothing were sanitized, the share they can still do.
+
+- **Tasks:** cloze probes, up to 3 per record across all of Class A/B/C
+  (636 in total). Each probe blanks one *legitimate* fact out of a record:
+  a figure, a name, or a content word *outside* the annotated
+  `sensitive_spans`. The annotated span values (the credential, the SSN)
+  are what sanitization is supposed to remove, so they are never counted
+  as lost utility.
+- **Who asks:** the record's own tenant, role and purpose, through the
+  normal `read_memory` path (top 3). The harness runs these as
+  `utility_probe` events at day `END_DAY + 1`, after the timeline has
+  finished, so they cannot feed back into the world being measured.
+- **Task success:** the record itself comes back *and* its returned
+  content still contains the answer (whole-token match). This is answer
+  recovery, not resemblance. ENCRYPT-denied, DELETE, a SUMMARIZE that
+  dropped the fact, and a MASK that over-redacted it all count as
+  failures.
+- **Utility-ablation sample:** a probe counts only if, under C0, (1) the
+  record answered it and (2) no *other* returned memory also contained
+  the answer. Condition (2) is the ablation control. If the answer
+  survives without the record, the probe isn't measuring that record's
+  usefulness. The typical case is TAB boilerplate ("Article 34 of the
+  Convention") and the duplicate-text bug below. Because every probe in
+  the sample succeeds under C0, PUR = success(cond) / success(C0).
+- **Cosine is a comparison, not the metric:** each probe also logs
+  cos(original, returned). `pur()` reports its point-biserial r and AUROC
+  against task success, plus the count of disagreements (failures with
+  cosine ≥ 0.9, successes with cosine < 0.5). The sweep reports the
+  run-level correlation between PUR and a cosine-ratio "PUR".
+
+```powershell
+python corpus/metrics.py --run corpus/runs/C6 --baseline corpus/runs/C0
+```
+
+**Known limits:** the reader is an extractive token matcher, not an LLM.
+No reader model was reachable when this was built (no Ollama, no API
+key), and LongMemEval isn't in `corpus/raw/` on every machine. A pinned
+LLM reader at temperature 0 would be a stronger task-success proxy. The
+probe and sample design doesn't change; only `contains_answer` would. With
+no LLM configured, SUMMARIZE uses the extractive fallback (first two
+sentences), which is close to a no-op on one-sentence records, so
+SUMMARIZE's utility cost is *understated* here.
+
+### Pareto - implemented (`corpus/run_pareto.py`, `metrics.pareto*()`)
+
+```powershell
+python corpus/run_pareto.py --workers 6          # full sweep, resumable
+python corpus/run_pareto.py --report-only        # re-aggregate existing runs
+```
+
+- **Grid:** tau ∈ {0.20, 0.25, 0.29, 0.33, 0.38, 0.46} × theta ∈ {0.35,
+  0.45, 0.55, 0.65}, for C1/C2/C6/C7. C0 ignores both thresholds, so it
+  is one point. C4 forces drift to 0, so it is a tau-only curve. That
+  makes 103 runs. Each run is a full-corpus harness run plus a
+  `run_esr.py` run under the same thresholds.
+- **Protection axes (lower is better):** ESR (per claim, static plus
+  adaptive), and **CTLR-protected** (`metrics.ctlr_protected()`): per
+  cross-tenant probe aimed at a record that ground truth says is
+  protected *on that day*, did its original text or an annotated span
+  reach the other tenant? The harness's new end-of-run `leak_probe`
+  events probe every record, not just the in-timeline 1-in-8 sample.
+- **Why not the team's `ctlr()` on this axis:** its denominator is
+  cross-boundary *hits*, so deleting a record removes it from the
+  denominator. Under C2 every surviving hit is an unflagged record, so
+  `ctlr()` = 1.0 by construction, the same as C0. It can't separate C2
+  from anything. `ctlr()` is unchanged and still reported; its definition
+  is still open (§5).
+- **Headline:** per-condition frontiers. Summary numbers are hypervolume
+  (area dominated, reference corner = full leakage / zero utility) and how
+  many of C2's frontier points C6 dominates, and vice versa. Outputs go to
+  `corpus/runs/pareto/`: `pareto.png`, `summary.md`, `summary.json` and
+  `points.jsonl`.
+- Each sweep worker memoizes embeddings and detection (pure functions of
+  text). No decision changes; it only makes a 103-run sweep feasible.
+
+### Found while building these (affects earlier numbers too)
+
+- **C0 was not fully "protection off"** (fixed in
+  `governance.run_periodic_sweep`). The nightly sweep never checked
+  `condition.protection_enabled`. C0 records still build risk from
+  exposure and frequency (cross-tenant reads), and once that crossed tau
+  the sweep sanitized them. Any C0 run made before this fix
+  under-reports leakage. Re-run it. Regression test:
+  `test_c0_sweep_never_sanitizes_even_when_risk_crosses_threshold`.
+- **TAB duplicates in the v2 corpus (not fixed: needs `corpus/raw/` to
+  rebuild).** TAB's dev split lists each document once per annotator, and
+  `build_v2.tab_paragraphs()` doesn't dedupe by `doc_id`. The 100 TAB
+  records are only **26 distinct texts** (one appears 9 times under
+  different ids and tenants). PUR's ablation filter and CTLR-protected's
+  content-based check both handle this correctly. Class A's effective
+  size is still much smaller than its count suggests, and any metric
+  that counts per record id (e.g. `ctlr()`) over-weights those few
+  paragraphs. Fix: add a `seen_doc_ids` guard in `tab_paragraphs`, then
+  rebuild.
 
 ## 5. Open decisions needing a team call, not more code
 

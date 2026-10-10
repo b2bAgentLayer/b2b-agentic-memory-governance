@@ -213,3 +213,19 @@ def test_run_periodic_sweep_forwards_semantic_tier_to_redetection(tmp_path, monk
 
     assert captured, "sensitivity.detect was never called during the sweep"
     assert all(s is False for s in captured), f"expected semantic_tier=False throughout, got {captured}"
+
+
+def test_c0_sweep_never_sanitizes_even_when_risk_crosses_threshold(tmp_path, monkeypatch):
+    """Regression: under C0 a record's risk still grows from exposure/
+    frequency (cross-tenant reads), and run_periodic_sweep used to escalate
+    it once it crossed tau - C0 measured partial protection, not none."""
+    _isolated_db(tmp_path, "c0sweep")
+    text = "Here is the staging API key: sk-live-9f8a7b6c5d4e3f2a1b0c, keep this secret."
+    result = governance.write_memory(text, tenant_id="t1", condition=conditions.C0)
+    monkeypatch.setattr(decision, "needs_review", lambda r: True)
+
+    updates = governance.run_periodic_sweep(tenant_id="t1", condition=conditions.C0)
+
+    assert updates == []
+    stored = governance.get_db().get(result.record_id)
+    assert stored.content == text and stored.action == SanitizationAction.NONE

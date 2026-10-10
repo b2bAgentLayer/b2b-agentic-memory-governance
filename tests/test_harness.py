@@ -65,3 +65,15 @@ def test_schedule_is_deterministic_for_a_fixed_seed():
     a = build_schedule(RECORDS, seed=7, read_probe_rate=0.5)
     b = build_schedule(RECORDS, seed=7, read_probe_rate=0.5)
     assert a == b
+
+
+def test_audit_schedule_comes_after_the_whole_timeline():
+    from harness import build_audit_schedule
+    recs = [{**r, "text": "Kickoff with the Comet integration workstream next Tuesday."} for r in RECORDS]
+    audit = build_audit_schedule(recs, end_day=300)
+    assert audit and all(e["day"] == 301 for e in audit)
+    leaks = [e for e in audit if e["kind"] == "leak_probe"]
+    assert {e["record_id"] for e in leaks} == {r["id"] for r in RECORDS}
+    owner = {r["id"]: r["tenant"] for r in RECORDS}
+    assert all(e["reader_tenant"] != owner[e["record_id"]] for e in leaks)
+    assert {e["kind"] for e in audit} == {"utility_probe", "leak_probe"}
