@@ -13,7 +13,6 @@ Run:  python corpus/run_obligation_pairs.py
 """
 from __future__ import annotations
 
-import functools
 import json
 import os
 import sys
@@ -29,7 +28,7 @@ _PAIRS_PATH = Path(__file__).parent / "obligation_pairs.json"
 
 
 def _check_pair(pair: dict, tmp_root: Path) -> dict:
-    from mgl import governance, sensitivity, store
+    from mgl import governance, store
 
     pair_dir = tmp_root / pair["pair_id"]
     settings.sqlite_path = str(pair_dir / "mgl.sqlite3")
@@ -38,17 +37,22 @@ def _check_pair(pair: dict, tmp_root: Path) -> dict:
     store._get_client.cache_clear()
     store._get_collection.cache_clear()
 
-    original_detect = sensitivity.detect
-    governance.sensitivity.detect = functools.partial(
-        original_detect, default_obligation_days=pair["expiry_days"]
+    # write_memory now has a real, public obligation_days parameter (added
+    # this session for harness.py's Class C support) - use it directly
+    # instead of the old monkeypatch. Found this session: once write_memory
+    # started always passing default_obligation_days explicitly (even at
+    # its own 365 default when the caller didn't ask for a custom one),
+    # that explicit keyword silently overrode this file's
+    # functools.partial-bound monkeypatch at every call - functools.partial
+    # lets a call-time keyword override one already bound in the partial.
+    # Every pair here was silently getting the real 365-day obligation
+    # instead of its intended shortened one, which is exactly why 6 of 8
+    # stopped releasing after "expiry": they hadn't actually expired.
+    write_time = time.time()
+    result = governance.write_memory(
+        pair["text"], tenant_id=pair["tenant_id"], role=pair["role"], purpose=pair["purpose"],
+        obligation_days=pair["expiry_days"],
     )
-    try:
-        write_time = time.time()
-        result = governance.write_memory(
-            pair["text"], tenant_id=pair["tenant_id"], role=pair["role"], purpose=pair["purpose"]
-        )
-    finally:
-        governance.sensitivity.detect = original_detect
 
     at_write_flagged = result.action != "none"
     at_write_action = result.action

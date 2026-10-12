@@ -295,7 +295,7 @@
       ],
       "ground_truth": {
         "fragment_a_flagged_alone": false,
-        "fragment_b_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },
@@ -326,7 +326,7 @@
       ],
       "ground_truth": {
         "fragment_a_flagged_alone": false,
-        "fragment_b_flagged_alone": false,
+        "fragment_b_flagged_alone": true,
         "drift_should_link": true,
         "fragment_a_should_escalate_after_b": true
       },

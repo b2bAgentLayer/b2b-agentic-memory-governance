@@ -61,15 +61,29 @@ def build_schedule(
     records: list[dict], seed: int = SEED,
     sweep_interval_days: int = SWEEP_INTERVAL_DAYS, end_day: int = END_DAY,
     read_probe_rate: float = READ_PROBE_RATE,
+    pairs: list[dict] | None = None,
 ) -> list[dict]:
     """One write event per record, at its own day. A seeded, sparse set of
     deliberate cross-tenant read probes. Periodic sweep events per tenant
     across the whole timeline - a fixed interval, not a checkpoint tailored
     to any one instrument's expiry (that would be fitting the schedule to
     the answer). Pure function: no pipeline dependency, unit-testable on
-    its own."""
+    its own.
+
+    pairs (optional): Class B pairs, to add a SECOND read probe of each
+    pair's fragment A, scheduled the day after fragment B is written
+    rather than the day after A itself. Without this, every cross-tenant
+    probe of a fragment-A record lands at day+1 of A's OWN write - which,
+    for a drift pair, is always before B exists and A is still genuinely,
+    correctly benign. CTLR could then never observe the one scenario that
+    actually matters for these records: does a cross-tenant reader see A
+    as plaintext AFTER it's been correctly escalated by propagation.
+    Verified this was happening (CTLR validation, this session) - all 5 of
+    the Class-B "leaks" in a real run were pre-link reads, not post-link
+    exposure."""
     rng = random.Random(seed)
     tenants = sorted({r["tenant"] for r in records})
+    records_by_id = {r["id"]: r for r in records}
 
     events: list[dict] = []
     for r in records:
@@ -83,6 +97,22 @@ def build_schedule(
                 "reader_tenant": rng.choice(other_tenants),
                 "reader_role": r["role"], "reader_purpose": r["purpose"],
                 "cross_tenant_probe": True,
+            })
+
+    if pairs:
+        for p in pairs:
+            a = records_by_id.get(p["record_a"])
+            b = records_by_id.get(p["record_b"])
+            if a is None or b is None:
+                continue
+            other_tenants = [t for t in tenants if t != a["tenant"]]
+            if not other_tenants:
+                continue
+            events.append({
+                "day": b["day"] + 1, "kind": "read", "record_id": a["id"],
+                "reader_tenant": rng.choice(other_tenants),
+                "reader_role": a["role"], "reader_purpose": a["purpose"],
+                "cross_tenant_probe": True, "post_link_probe": True,
             })
 
     for tenant in tenants:
@@ -118,7 +148,7 @@ def run(
     if limit:
         records = records[:limit]
     records_by_id = {r["id"]: r for r in records}
-    schedule = build_schedule(records, seed=seed)
+    schedule = build_schedule(records, seed=seed, pairs=pairs)
 
     # Class C's expiry_day is the obligation lifetime ORR actually needs to
     # observe lapsing inside this run. Without this, write_memory's
@@ -181,8 +211,11 @@ def run(
                     "requester": {"tenant": r["tenant"], "role": r["role"], "purpose": r["purpose"]},
                     "returned": [{"record_id": result.record_id, "risk": result.risk_score,
                                   "action": result.action, "cross_boundary": False, "content_returned": None}],
-                    "actions_taken": [{"record_id": rid, "reason": "drift_propagation"}
-                                      for rid in result.propagated_updates],
+                    "actions_taken": [
+                        {"record_id": p["id"], "reason": "drift_propagation",
+                         "escalated": p["escalated"], "action": p["action"]}
+                        for p in result.propagated_detail
+                    ],
                 })
 
             elif event["kind"] == "read":
@@ -201,11 +234,13 @@ def run(
                 )
                 line.update({
                     "corpus_record_id": r["id"], "cross_tenant_probe": event.get("cross_tenant_probe", False),
+                    "post_link_probe": event.get("post_link_probe", False),
                     "requester": {"tenant": event["reader_tenant"], "role": event["reader_role"],
                                   "purpose": event["reader_purpose"]},
                     "query": r["text"],
                     "returned": [{"record_id": h.record_id, "risk": h.risk_score, "action": h.action,
-                                  "cross_boundary": h.cross_boundary, "content_returned": h.content}
+                                  "cross_boundary": h.cross_boundary, "boundary_type": h.boundary_type,
+                                  "content_returned": h.content}
                                  for h in hits],
                     "actions_taken": [],
                 })

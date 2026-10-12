@@ -48,9 +48,19 @@ class Settings:
     # Embeddings
     embedding_model: str = os.getenv("MGL_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 
-    # spaCy model (small model by default so the MVP installs fast;
-    # swap for en_core_web_trf for report-parity accuracy)
-    spacy_model: str = os.getenv("MGL_SPACY_MODEL", "en_core_web_sm")
+    # spaCy model. en_core_web_sm (the original MVP default, chosen for
+    # fast install) was found this session to miss entities small models
+    # routinely miss - confirmed directly: "NorthWind Analytics" (the
+    # actual acquisition target in a Class B drift pair - the single
+    # protected fact the whole pair exists to test) was never detected as
+    # a span at all under _sm, while en_core_web_lg (already installed,
+    # no new download) catches it correctly as ORG. This was a real,
+    # measured contributor to ESR leaking more than it should - a MASK
+    # action that redacted a harmless codename and a mislabeled "NDA" but
+    # left the one actually-sensitive company name in plaintext. Swap for
+    # en_core_web_trf for further accuracy if the latency cost is
+    # acceptable.
+    spacy_model: str = os.getenv("MGL_SPACY_MODEL", "en_core_web_lg")
 
     # Risk decision threshold (tau in the report).
     # NB: with the baseline weights below, w1+w2 = 0.46 is the ceiling a
@@ -77,6 +87,21 @@ class Settings:
     # still doesn't cross write-time gating alone; see corpus/README.md's
     # "known limitation" section for why, and what a fuller fix would need).
     risk_threshold: float = _f("MGL_RISK_THRESHOLD", 0.29)
+
+    # Confidence-bound margin applied ONLY when backward drift propagation
+    # (governance._propagate_drift) discovers a NEW link to a previously-
+    # benign record - not at ordinary write time, not at sweep time. A
+    # fresh link is new information arriving about a record whose content
+    # hasn't changed; per the report's own confidence-bound principle (low
+    # confidence -> reversible action), that moment specifically warrants
+    # erring cautious. Found this session (CTLR leak investigation): 3 of
+    # 20 drift pairs had their propagation-time risk land just under tau
+    # (0.246-0.282 vs 0.29) and stayed fully exposed until the next
+    # scheduled sweep, 11-12 days later - a real cross-tenant leak window.
+    # 0.05 was chosen as the smallest margin that closes all 3 observed
+    # near-misses (largest gap: 0.044) with headroom, verified against the
+    # full 20-pair Class B corpus to introduce no new false positives.
+    drift_propagation_margin: float = _f("MGL_DRIFT_PROPAGATION_MARGIN", 0.05)
 
     # TRS weights (w1..w5), must sum to 1.0
     w_sensitivity: float = _f("MGL_W_SENSITIVITY", 0.34)

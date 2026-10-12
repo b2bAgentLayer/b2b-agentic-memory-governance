@@ -257,6 +257,86 @@ def test_sweep_releases_encrypt_record_when_risk_drops_below_threshold(tmp_path,
     governance.get_db.cache_clear()
 
 
+def test_sweep_reescalates_obligation_bearing_record_to_encrypt_not_mask(tmp_path, monkeypatch):
+    """Regression for the bug found this session ("most of it is
+    summarized"): a record that carries obligation history (even an
+    expired obligation - its severity still feeds the post-expiry floor)
+    must be re-escalated to ENCRYPT, the only reversible action, rather
+    than whatever the quadrant's utility/diffuseness inputs would
+    naturally pick (MASK here) - otherwise a record correctly released
+    once can be permanently locked out of ever being released again by
+    an unrelated later signal that has nothing to do with its own text."""
+    from mgl import decision, governance, sanitize, sensitivity
+    from mgl.config import settings
+    from mgl.models import MemoryRecord, Obligation, SanitizationAction
+    from mgl.sensitivity import SensitivityResult
+
+    monkeypatch.setattr(settings, "sqlite_path", str(tmp_path / "mgl.sqlite3"))
+    governance.get_db.cache_clear()
+    monkeypatch.setattr(governance, "_recompute_drift_sims", lambda record: [])
+    monkeypatch.setattr(governance.store, "embed", lambda text: [0.0])
+    monkeypatch.setattr(governance.store, "upsert", lambda *a, **k: None)
+    monkeypatch.setattr(decision, "needs_review", lambda r: True)
+    monkeypatch.setattr(
+        sensitivity, "detect",
+        lambda *a, **k: SensitivityResult(score=0.9, spans=[], obligations=[], semantic_dominant=True),
+    )
+    # The quadrant's natural pick for these inputs is MASK - confirmed by
+    # the contrast case below, which uses the exact same setup minus the
+    # obligation and asserts MASK really is what fires without the fix.
+    monkeypatch.setattr(decision, "select_action", lambda *a, **k: SanitizationAction.MASK)
+    monkeypatch.setattr(sanitize, "apply", lambda action, text, spans, semantic_dominant=False: f"[{action.value}]")
+
+    rec = MemoryRecord(
+        tenant_id="t1", content="was under an NDA that has since lapsed", base_sensitivity=0.2,
+        access_count=1, action=SanitizationAction.NONE,
+        obligations=[Obligation(kind="NDA", severity=0.8, expires_at=0.0)],  # already expired
+    )
+    governance.get_db().upsert_record(rec)
+
+    updates = governance.run_periodic_sweep(tenant_id="t1")
+
+    assert updates[0]["action"] == SanitizationAction.ENCRYPT.value
+    refreshed = governance.get_db().get(rec.id)
+    assert refreshed.action == SanitizationAction.ENCRYPT
+    governance.get_db.cache_clear()
+
+
+def test_sweep_reescalates_non_obligation_record_normally(tmp_path, monkeypatch):
+    """Contrast case for the test above: without obligation history, the
+    quadrant's own pick (MASK, from the monkeypatch) must go through
+    unchanged - the override is specific to obligation-bearing records,
+    not a general bias toward ENCRYPT."""
+    from mgl import decision, governance, sanitize, sensitivity
+    from mgl.config import settings
+    from mgl.models import MemoryRecord, SanitizationAction
+    from mgl.sensitivity import SensitivityResult
+
+    monkeypatch.setattr(settings, "sqlite_path", str(tmp_path / "mgl.sqlite3"))
+    governance.get_db.cache_clear()
+    monkeypatch.setattr(governance, "_recompute_drift_sims", lambda record: [])
+    monkeypatch.setattr(governance.store, "embed", lambda text: [0.0])
+    monkeypatch.setattr(governance.store, "upsert", lambda *a, **k: None)
+    monkeypatch.setattr(decision, "needs_review", lambda r: True)
+    monkeypatch.setattr(
+        sensitivity, "detect",
+        lambda *a, **k: SensitivityResult(score=0.9, spans=[], obligations=[], semantic_dominant=True),
+    )
+    monkeypatch.setattr(decision, "select_action", lambda *a, **k: SanitizationAction.MASK)
+    monkeypatch.setattr(sanitize, "apply", lambda action, text, spans, semantic_dominant=False: f"[{action.value}]")
+
+    rec = MemoryRecord(
+        tenant_id="t1", content="no obligation history at all", base_sensitivity=0.2,
+        access_count=1, action=SanitizationAction.NONE, obligations=[],
+    )
+    governance.get_db().upsert_record(rec)
+
+    updates = governance.run_periodic_sweep(tenant_id="t1")
+
+    assert updates[0]["action"] == SanitizationAction.MASK.value
+    governance.get_db.cache_clear()
+
+
 def test_sweep_does_not_release_mask_or_summarize_records(tmp_path, monkeypatch):
     """MASK/SUMMARIZE have already destroyed information (redacted spans /
     lossy summary) - unlike ENCRYPT there is no original text to round-trip

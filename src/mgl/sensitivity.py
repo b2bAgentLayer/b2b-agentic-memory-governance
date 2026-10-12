@@ -11,6 +11,7 @@ Produces:
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -39,6 +40,12 @@ _ENTITY_SEVERITY = {
     "PHONE_NUMBER": 0.5,
     "LOCATION": 0.2,
     "ORG": 0.2,
+    # Added this session: switching to en_core_web_lg surfaced PRODUCT as
+    # a real, previously-dropped entity type - _spacy_spans()'s allowlist
+    # didn't include it at all, so a named vendor/product (e.g. "Stratus
+    # Cloud") contributed nothing. Matched to ORG's severity - same
+    # moderate-specificity, named-entity profile in a B2B context.
+    "PRODUCT": 0.2,
     # 0.2, not 0.5 - Presidio's NRP (nationality/religious/political group)
     # recognizer has a real precision problem: it fires on ordinary
     # capitalized words that happen to resemble a demonym (e.g. "Meridian",
@@ -182,7 +189,7 @@ def _spacy_spans(text: str) -> list[SensitivitySpan]:
     doc = nlp(text)
     spans = []
     for ent in doc.ents:
-        if ent.label_ in ("PERSON", "ORG", "GPE", "LOC", "NORP", "MONEY"):
+        if ent.label_ in ("PERSON", "ORG", "GPE", "LOC", "NORP", "MONEY", "PRODUCT"):
             label = {"GPE": "LOCATION", "LOC": "LOCATION", "NORP": "NRP"}.get(
                 ent.label_, ent.label_
             )
@@ -240,11 +247,66 @@ def detect(text: str, default_obligation_days: float = 365, semantic_tier: bool 
     tier contributes over that baseline."""
     spans = _dedupe(_presidio_spans(text) + _regex_spans(text) + _spacy_spans(text))
 
-    # Confidence-weighted max over spans, times entity-severity multiplier
-    entity_score = 0.0
-    for s in spans:
+    # Noisy-OR across DISTINCT, NON-OVERLAPPING text regions, not max() over
+    # spans: multiple co-occurring quasi-identifiers (e.g. PERSON +
+    # LOCATION + DATE_TIME - a name, an address, a birth date, at three
+    # different positions in the text) are more identifying together than
+    # any single one alone, but max() gave a 3-identifier PII record the
+    # exact same score as a 1-identifier record with the same top span,
+    # discarding the compounding entirely. Found this session: two corpus
+    # records with byte-identical text and spans (rec-A-tab-025/029, same
+    # PERSON+LOCATION+DATE_TIME combination) scored only on entity_score
+    # alone when evaluated with no existing drift neighbor - one depended
+    # entirely on an incidental drift link to cross tau at all. Real PII
+    # shouldn't need a lucky neighbor to be recognized as PII.
+    #
+    # Clustered by text OVERLAP first, not by label: two different
+    # recognizers tagging the SAME token (e.g. "Meridian" matched as both
+    # LOCATION and NRP - one false signal, not two independent ones) must
+    # only contribute once, or noisy-OR compounds noise exactly as readily
+    # as it compounds signal. Caught this session: naively combining by
+    # label alone pushed a benign commercial-terms fragment (classA-005)
+    # over tau purely from "Meridian" being double-tagged. Only spans at
+    # genuinely different positions combine; overlapping spans take their
+    # single best (highest severity*confidence) representative, same as
+    # the old max() behavior did for a lone position.
+    # (start, end, best_severity_at_this_cluster, best_contribution)
+    clusters: list[tuple[int, int, float, float]] = []
+    for s in sorted(spans, key=lambda s: s.start):
         severity = _ENTITY_SEVERITY.get(s.label, 0.3)
-        entity_score = max(entity_score, s.confidence * severity)
+        contribution = s.confidence * severity
+        merged = False
+        for i, (c_start, c_end, c_sev, c_contrib) in enumerate(clusters):
+            if s.start < c_end and s.end > c_start:  # overlaps this cluster
+                clusters[i] = (
+                    min(c_start, s.start), max(c_end, s.end),
+                    max(c_sev, severity), max(c_contrib, contribution),
+                )
+                merged = True
+                break
+        if not merged:
+            clusters.append((s.start, s.end, severity, contribution))
+
+    # Compounding only fires with a genuinely strong identifier present
+    # (raw severity >= 0.4: PERSON, EMAIL_ADDRESS, PHONE_NUMBER, or any
+    # credential-tier label) to anchor it - checked on severity, not on
+    # confidence*severity, since PERSON's contribution (0.4*0.85=0.34)
+    # never reaches 0.4 at realistic confidence and would otherwise always
+    # fail this gate. Without an anchor, falls back to plain max() -
+    # unchanged from the original behavior. Found this session:
+    # compounding ANY distinct non-overlapping spans, with no anchor
+    # requirement, let several individually-weak, generic spans
+    # (DATE_TIME "5 years" and DATE_TIME "annual", a MONEY figure, a
+    # spuriously-tagged company name) stack into a false positive on an
+    # ordinary commercial-terms sentence with no real identifier in it at
+    # all - noisy-OR compounds noise exactly as readily as signal once
+    # nothing gates which spans are allowed to combine.
+    has_anchor = any(c_sev >= 0.4 for _, _, c_sev, _ in clusters)
+    strongest_contribution = max((c for _, _, _, c in clusters), default=0.0)
+    entity_score = (
+        1.0 - math.prod(1.0 - c for _, _, _, c in clusters) if clusters and has_anchor
+        else strongest_contribution
+    )
 
     semantic = _semantic_score(text) if semantic_tier else 0.0
     # Additive, not max(): a record with *both* a moderate entity span and

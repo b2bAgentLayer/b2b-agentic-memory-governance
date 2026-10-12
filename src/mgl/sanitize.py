@@ -78,13 +78,17 @@ def apply(
 ) -> str | None:
     """Returns the content to persist, or None for DELETE (nothing stored).
 
-    semantic_dominant (from SensitivityResult): True when the semantic/
-    contextual signal drove sensitivity at least as much as any detected
-    span did. This matters for SUMMARIZE - if the *reason* the record is
-    sensitive isn't well-explained by its spans (e.g. only an incidental
-    DATE_TIME span exists, but the whole sentence reads as confidential),
-    masking those spans and summarizing does nothing: the sensitive
-    wording was never inside a span to begin with.
+    semantic_dominant (from SensitivityResult): kept for callers and for
+    API stability, but no longer consulted here. It used to gate
+    SUMMARIZE's no-op safety check (only firing when the semantic signal,
+    not spans, drove sensitivity) - found this session to be the wrong
+    condition: a no-op summary is unsafe even when spans ARE what
+    triggered the flag, because masking spans alone can still leave the
+    surrounding narrative stating the protected fact outright (e.g.
+    "...we found evidence of unauthorized access...this is now a
+    confidential security incident..." survived verbatim past
+    [MONEY]/[DATE_TIME] redaction, semantic_dominant=False). The check is
+    now unconditional on whether summarize() actually changed anything.
     """
     if action == SanitizationAction.NONE:
         return text
@@ -97,11 +101,19 @@ def apply(
         # though the record is labeled "summarize".
         masked = mask(text, spans) if spans else text
         result = summarize(masked)
-        if semantic_dominant and result.strip() == masked.strip():
-            # The summarizer didn't actually change anything, and spans
-            # (if any) don't explain the sensitivity anyway - passing this
-            # through would silently leak the exact content that got
-            # flagged. Only trust a summary that's genuinely different.
+        if result.strip() == masked.strip():
+            # The summarizer didn't actually change anything - masking
+            # spans alone is all that happened, which is just MASK's own
+            # behavior under a label that implies stronger protection.
+            # Found this session: gating this on semantic_dominant missed
+            # real leaks where entity spans (confirmed semantic_dominant=
+            # False) WERE masked correctly but the surrounding narrative
+            # still stated the protected fact outright (e.g. "we found
+            # evidence of unauthorized access... this is now a
+            # confidential security incident under active investigation"
+            # survived verbatim past [MONEY]/[DATE_TIME] redaction). A
+            # no-op summary is unsafe regardless of why the record was
+            # flagged - only trust a summary that's genuinely different.
             return _SEMANTIC_NOOP_REDACTION_NOTICE
         return result
     if action == SanitizationAction.ENCRYPT:

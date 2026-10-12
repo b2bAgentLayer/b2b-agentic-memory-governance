@@ -38,7 +38,26 @@ class WriteResult:
     risk_score: float
     utility_score: float
     action: str
+    # Every record _propagate_drift touched (risk recomputed), whether or
+    # not its action actually changed - unchanged shape/meaning, kept for
+    # backward compat with existing consumers (src/agent/graph.py).
     propagated_updates: list[str] = field(default_factory=list)
+    # Subset of propagated_updates whose action genuinely moved off NONE
+    # because of THIS link - what DDR (drift_pairs.json's own ground-truth
+    # definition: "a true positive is the system escalating A here") is
+    # actually supposed to measure. Found this session: propagated_updates
+    # alone also includes records whose risk was merely recomputed with no
+    # action change (near-miss, still below tau) - DDR counting those as
+    # "detected" was inflating it. See metrics.ddr.
+    escalated_updates: list[str] = field(default_factory=list)
+    # Raw per-record detail backing the two lists above: [{"id", "escalated",
+    # "action"}, ...]. The harness logs "action" too so metrics.ddr can tell
+    # a genuine miss (still "none") apart from a record some OTHER signal
+    # had already escalated before this link arrived (action != "none" but
+    # escalated=False) - the latter isn't a fair test of backward
+    # propagation specifically, so it shouldn't be scored as either a hit
+    # or a miss for that pair.
+    propagated_detail: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -49,6 +68,11 @@ class RetrievedMemory:
     risk_score: float
     action: str
     cross_boundary: bool
+    # None when cross_boundary is False; "tenant"/"role"/"purpose" otherwise -
+    # CTLR (Cross-TENANT Leakage Rate) must only count "tenant", not role or
+    # purpose crossings within the same tenant, which are a different,
+    # separately-meaningful exposure. See metrics.ctlr/intra_tenant_exposure.
+    boundary_type: str | None = None
 
 
 def _is_diffuse(text: str, spans: list, semantic_dominant: bool = False) -> bool:
@@ -64,6 +88,33 @@ def _is_diffuse(text: str, spans: list, semantic_dominant: bool = False) -> bool
         return True
     covered = sum(s.end - s.start for s in spans)
     return covered / max(1, len(text)) > 0.5
+
+
+def _reescalation_action(
+    natural_action: SanitizationAction, obligations: list, action_space: str,
+) -> SanitizationAction:
+    """Overrides the quadrant's natural pick with ENCRYPT when the record
+    carries obligation history (even an expired one - risk.
+    obligation_modulated_sensitivity still reads its severity for the
+    post-expiry floor, so the history matters) and the natural pick would
+    be irreversible.
+
+    Found this session ("most of it is summarized"): a record correctly
+    released once its obligation's floor-adjusted risk dropped below tau
+    could later be re-flagged by an unrelated record's incidental drift
+    link, and the quadrant re-selection - which has no notion of
+    obligation history, only this moment's utility/diffuseness - would
+    pick SUMMARIZE or MASK just as readily as ENCRYPT. Once that happens
+    the record can never be released again (run_periodic_sweep only ever
+    releases ENCRYPT, deliberately, since it's the only action that
+    round-trips exactly). Obligation-bearing content re-entering
+    protection should stay reversible, not permanently lose information
+    because of a signal that has nothing to do with the record's own
+    text. Skipped under binary action_space (C2/C5) - that condition
+    deliberately has no ENCRYPT option at all, by design."""
+    if obligations and action_space != "binary" and natural_action != SanitizationAction.NONE:
+        return SanitizationAction.ENCRYPT
+    return natural_action
 
 
 def _drift_links(embedding, tenant_id: str, exclude_id: str | None = None) -> list[dict]:
@@ -183,15 +234,26 @@ def write_memory(
     )
 
     propagated = _propagate_drift(record.id, linked, tenant_id, condition=condition)
-    return WriteResult(record.id, r, u, action.value, propagated)
+    propagated_ids = [p["id"] for p in propagated]
+    escalated_ids = [p["id"] for p in propagated if p["escalated"]]
+    return WriteResult(record.id, r, u, action.value, propagated_ids, escalated_ids, propagated)
 
 
 def _propagate_drift(
     new_record_id: str, linked: list[dict], tenant_id: str, condition: Condition = C6,
-) -> list[str]:
+) -> list[dict]:
     """Backward propagation: records the new write is semantically linked
     to may now be riskier than when they were stored, even though their
     own content hasn't changed (Algorithm 1).
+
+    Returns [{"id": ..., "escalated": bool}, ...] - escalated=True only
+    when this call moved the record's action off NONE; False when only
+    its stored risk_score was refreshed (e.g. a near-miss that stayed
+    below tau, or a record some OTHER signal had already escalated before
+    this link arrived). Both cases "touch" the record and both are kept in
+    the list for existing consumers (WriteResult.propagated_updates); the
+    escalated flag is what DDR must filter on - see WriteResult's
+    docstring for why.
 
     `linked` is already empty under condition.drift_term=False (the caller
     computes it that way), so this naturally does nothing in that case -
@@ -200,7 +262,7 @@ def _propagate_drift(
     applies to propagation-triggered re-sanitization too, not just the
     initial write."""
     db = get_db()
-    updated_ids: list[str] = []
+    updated: list[dict] = []
     n_max = db.max_access_count(tenant_id)
 
     for link in linked:
@@ -212,7 +274,26 @@ def _propagate_drift(
         old_risk = old.risk_score
         old.risk_score = new_r
 
-        if decision.needs_review(new_r) and old.action == SanitizationAction.NONE:
+        # settings.drift_propagation_margin: a fresh link is new
+        # information about unchanged content - treat a near-miss here as
+        # needing review rather than waiting for the next sweep to catch
+        # it. See the setting's own docstring for why and the measured
+        # margin. needs_review() itself (write-time, sweep-time) is
+        # intentionally left at the exact threshold - only this specific,
+        # newly-discovered-link moment gets the cautious margin.
+        #
+        # eval_r (not new_r) must also be what select_action sees below -
+        # found and fixed in the same pass: select_action() does its own
+        # internal needs_review(risk_score) check, using whatever it's
+        # given. Passing it the unmargined new_r let the gate open on the
+        # margin while select_action's own gate immediately closed again
+        # on the same near-miss it was just waved through - the record got
+        # marked escalated=True in propagated_detail while its actual
+        # action stayed "none", worse than not fixing this at all (a false
+        # detected count on top of a still-unprotected record). old.risk_score
+        # above stays the TRUE new_r - only the decision uses the margin.
+        eval_r = new_r + settings.drift_propagation_margin
+        if decision.needs_review(eval_r) and old.action == SanitizationAction.NONE:
             pre_sanitize_text = old.content
             old_sens = sensitivity.detect(pre_sanitize_text, semantic_tier=condition.semantic_tier)
             u = utility_mod.utility_score(old.access_count, n_max, link["similarity"], pre_sanitize_text)
@@ -222,7 +303,8 @@ def _propagate_drift(
             # backing its utility estimate, regardless of how that estimate
             # was computed - DELETE shouldn't be trusted on it yet.
             action = decision.select_action(
-                new_r, u, diffuse, allow_delete=old.access_count > 0, action_space=condition.action_space)
+                eval_r, u, diffuse, allow_delete=old.access_count > 0, action_space=condition.action_space)
+            action = _reescalation_action(action, old.obligations, condition.action_space)
             sanitized = sanitize.apply(action, pre_sanitize_text, old_sens.spans, old_sens.semantic_dominant)
             old.utility_score = u
             old.action = action
@@ -245,7 +327,7 @@ def _propagate_drift(
                     risk_score=new_r, utility_score=u, action=action.value,
                     detail=f"retroactively sanitized; newly linked to {new_record_id} (sim={link['similarity']:.2f})",
                 )
-            updated_ids.append(old.id)
+            updated.append({"id": old.id, "escalated": True, "action": action.value})
         else:
             db.upsert_record(old)
             if abs(new_r - old_risk) > 1e-3:
@@ -254,9 +336,9 @@ def _propagate_drift(
                     risk_score=new_r, action=old.action.value,
                     detail=f"risk recomputed due to new link {new_record_id} (sim={link['similarity']:.2f})",
                 )
-                updated_ids.append(old.id)
+                updated.append({"id": old.id, "escalated": False, "action": old.action.value})
 
-    return updated_ids
+    return updated
 
 
 def read_memory(
@@ -333,6 +415,7 @@ def read_memory(
             RetrievedMemory(
                 record_id=record.id, content=content, similarity=res["similarity"],
                 risk_score=new_risk, action=record.action.value, cross_boundary=cross_boundary,
+                boundary_type=boundary_type,
             )
         )
 
@@ -379,6 +462,7 @@ def run_periodic_sweep(
             diffuse = _is_diffuse(plaintext, sens.spans, sens.semantic_dominant)
             action = decision.select_action(
                 new_r, u, diffuse, allow_delete=rec.access_count > 0, action_space=condition.action_space)
+            action = _reescalation_action(action, rec.obligations, condition.action_space)
             sanitized = sanitize.apply(action, plaintext, sens.spans, sens.semantic_dominant)
             rec.utility_score = u
             rec.action = action
