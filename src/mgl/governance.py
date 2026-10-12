@@ -360,6 +360,14 @@ def run_periodic_sweep(
     byte), whereas MASK/SUMMARIZE have already discarded information and are
     intentionally never released here.
     """
+    if not condition.protection_enabled:
+        # C0: nothing is ever evaluated, so nothing is ever escalated either.
+        # Without this guard, a C0 record's risk still grows from exposure/
+        # frequency alone (cross-tenant reads, sensitivity aside), and once
+        # it crossed tau this sweep sanitized it - silently turning "no
+        # protection" into "some protection" for every C0 measurement.
+        return []
+
     db = get_db()
     now = at if at is not None else clock.now()
     n_max_cache: dict[str, int] = {}
