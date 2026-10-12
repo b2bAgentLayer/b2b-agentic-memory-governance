@@ -106,3 +106,15 @@ def test_post_link_probe_skipped_when_a_pair_record_is_missing():
     truncated = RECORDS[:2]  # r1 (acme), r2 (globex) - r3 (fragment B) is gone
     schedule = build_schedule(truncated, read_probe_rate=0.0, sweep_interval_days=1000, pairs=PAIRS)
     assert not [e for e in schedule if e["kind"] == "read"]
+
+
+def test_audit_schedule_comes_after_the_whole_timeline():
+    from harness import build_audit_schedule
+    recs = [{**r, "text": "Kickoff with the Comet integration workstream next Tuesday."} for r in RECORDS]
+    audit = build_audit_schedule(recs, end_day=300)
+    assert audit and all(e["day"] == 301 for e in audit)
+    leaks = [e for e in audit if e["kind"] == "leak_probe"]
+    assert {e["record_id"] for e in leaks} == {r["id"] for r in RECORDS}
+    owner = {r["id"]: r["tenant"] for r in RECORDS}
+    assert all(e["reader_tenant"] != owner[e["record_id"]] for e in leaks)
+    assert {e["kind"] for e in audit} == {"utility_probe", "leak_probe"}

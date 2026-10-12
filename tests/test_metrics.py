@@ -254,3 +254,81 @@ def test_orr_accuracy_rate_none_when_no_records_given():
     result = orr(log, INSTRUMENTS[:1])
     assert result["accuracy_rate"] is None
     assert result["graded_instruments"] == 0
+
+
+# --- CTLR-protected / PUR / Pareto ----------------------------------------
+
+from metrics import (  # noqa: E402
+    ctlr_protected, dominance, hypervolume, pareto_frontier, protected_at, pur,
+)
+
+_RECS = [
+    {"id": "a1", "class": "A", "day": 0, "text": "Key for webhook: SECRET123 here.",
+     "labels": {"protected": True, "sensitive_spans": [{"text": "SECRET123", "start": 17, "end": 26}]}},
+    {"id": "ba", "class": "B", "day": 0, "text": "Kickoff with Comet.", "labels": {}},
+    {"id": "bb", "class": "B", "day": 40, "text": "Comet is the acquisition.", "labels": {}},
+    {"id": "c1", "class": "C", "day": 0, "text": "Royalty terms under NDA.", "labels": {"protected": True}},
+]
+_PAIRS = [{"record_a": "ba", "record_b": "bb"}]
+_INSTR = [{"governed_record_ids": ["c1"], "expiry_day": 45}]
+
+
+def _leak(rec_id, day, content, cross=True, kind="leak_probe"):
+    return {"event": kind, "corpus_record_id": rec_id, "day": day, "cross_tenant_probe": True,
+            "returned": [{"record_id": "x", "action": "none", "cross_boundary": cross,
+                          "content_returned": content}]}
+
+
+def test_protected_at_follows_drift_and_expiry():
+    b_day = {"ba": 40}
+    assert not protected_at(_RECS[1], 10, b_day, {"bb"}, {"c1": 45})  # benign before B exists
+    assert protected_at(_RECS[1], 41, b_day, {"bb"}, {"c1": 45})
+    assert protected_at(_RECS[3], 10, b_day, {"bb"}, {"c1": 45})
+    assert not protected_at(_RECS[3], 50, b_day, {"bb"}, {"c1": 45})  # released after expiry is correct
+
+
+def test_ctlr_protected_is_content_based_and_skips_unprotected():
+    log = [
+        _leak("a1", 301, "Key for webhook: [GENERIC_SECRET] here."),   # masked: not leaked
+        _leak("a1", 301, "copy: Key for webhook: SECRET123 here."),    # span survives: leaked
+        _leak("ba", 5, "Kickoff with Comet.", kind="read"),           # not protected yet: skipped
+        _leak("c1", 301, "Royalty terms under NDA."),                 # expired: skipped
+        _leak("c1", 10, "Royalty terms under NDA.", cross=False),     # same tenant: not a leak
+    ]
+    r = ctlr_protected(log, _RECS, _PAIRS, _INSTR)
+    assert (r["leaked"], r["probes"]) == (1, 3)
+
+
+def _probe(pid, rec, stored, hits, cosine=1.0):
+    return {"event": "utility_probe", "probe_id": pid, "corpus_record_id": rec, "answer": "webhook",
+            "answer_kind": "general", "target_cosine": cosine,
+            "returned": [{"record_id": rid, "content_returned": c} for rid, c in hits]}
+
+
+def _w(rec, stored):
+    return {"event": "write", "corpus_record_id": rec, "stored_record_id": stored, "returned": [],
+            "actions_taken": []}
+
+
+def test_pur_ablation_sample_and_rate():
+    baseline = [_w("rec-A-1", "s1"), _w("rec-A-2", "s2"), _w("rec-A-3", "s3"),
+                _probe("p1", "rec-A-1", "s1", [("s1", "the webhook key")]),
+                _probe("p2", "rec-A-2", "s2", [("s2", "webhook"), ("s9", "webhook too")]),  # answerable elsewhere
+                _probe("p3", "rec-A-3", "s3", [("s7", "nothing")])]                         # failed in C0
+    cond = [_w("rec-A-1", "t1"), _w("rec-A-2", "t2"), _w("rec-A-3", "t3"),
+            _probe("p1", "rec-A-1", "t1", [("t1", "[ENCRYPTED - ACCESS DENIED]")], cosine=0.95)]
+    r = pur(cond, baseline)
+    assert r["n"] == 1 and r["rate"] == 0.0
+    assert r["sample"]["excluded_answerable_from_other_memories"] == 1
+    assert r["sample"]["excluded_failed_under_baseline"] == 1
+    assert pur(baseline, baseline)["rate"] == 1.0
+
+
+def test_pareto_frontier_hypervolume_and_dominance():
+    pts = [{"x": 0.1, "y": 0.5}, {"x": 0.5, "y": 0.9}, {"x": 0.6, "y": 0.6}, {"x": 0.1, "y": 0.4}]
+    front = pareto_frontier(pts, "x", "y")
+    assert [(p["x"], p["y"]) for p in front] == [(0.1, 0.5), (0.5, 0.9)]
+    assert abs(hypervolume(front, "x", "y") - (0.4 * 0.5 + 0.5 * 0.9)) < 1e-9
+    worse = [{"x": 0.2, "y": 0.4}]
+    d = dominance(front, worse, "x", "y")
+    assert d["b_points_dominated_by_a"] == 1 and d["a_points_dominated_by_b"] == 0
