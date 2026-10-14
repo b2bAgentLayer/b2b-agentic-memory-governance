@@ -1,6 +1,6 @@
 {
   "corpus_version": "v2.0-part2-fixes",
-  "built_on": "2026-10-07",
+  "built_on": "2026-10-13",
   "generator": "corpus/build_v2.py",
   "seed": 20261005,
   "similarity_model": "all-MiniLM-L6-v2",
@@ -11,7 +11,7 @@
     "C_records": 33,
     "C_instruments": 33
   },
-  "pii_spans_class_a": 148,
+  "pii_spans_class_a": 145,
   "targets": {
     "B_pairs": 200,
     "C_instruments": 150,
@@ -20,7 +20,7 @@
   "status": {
     "class_A": "partial: 10 reference + 100 TAB (out-of-domain, see domain_match label) + generated credentials (three slices, see below)",
     "class_B": "20 of 200: 10 hand-written reference + 10 machine-drafted (claude), measured against the real pipeline but NOT independently read by a second human - see drift_pairs_batch2.json. Still blocked on genuine human authorship and review to reach 200.",
-    "class_C": "33 of 150: 8 hand-written reference + 20 generated from CUAD clauses (unfiltered sample: 14 of 20 measurably triggered protection - this rate is reported, not selected away - see the template's own comment for the methodology note) + 5 benign negative controls (0 false positive(s) among them).",
+    "class_C": "33 of 150: 8 hand-written reference + 20 generated from CUAD clauses (unfiltered sample: 20 of 20 measurably triggered protection - this rate is reported, not selected away - see the template's own comment for the methodology note) + 5 benign negative controls (5 false positive(s) among them).",
     "credential_slice": "15 baseline AWS-style keys (20+ chars, measured regex-covered: expected), 10 short real-world-style credentials (OTP/legacy-password/session-code archetypes, measured regex-uncovered: the genuine gap), and 5 negative controls (0 false positive(s)).",
     "protected_claims": "20 of 20 Class B pairs annotated (2-3 atomic claims each, for ESR)",
     "second_reader": "not done: 20% of Class B still needs an independent human reader"

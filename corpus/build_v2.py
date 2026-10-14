@@ -106,6 +106,21 @@ def convert_class_a(pairs):
 
 
 def tab_paragraphs(n_target, per_doc_cap=2):
+    # Dedup across documents, not just within one: ECHR judgments share a
+    # lot of boilerplate procedural language ("The applicant complains
+    # that...", standard chamber-composition paragraphs), so two DIFFERENT
+    # source documents can and do produce byte-identical paragraphs with
+    # no check here to catch it. Found this session two ways: (1) it was
+    # the direct cause of a PII-detection inconsistency (identical text
+    # scoring differently depending on which tenant's unrelated neighbors
+    # happened to exist at write time - see risk.py/governance.py commit
+    # history), and (2) it starves PUR's ablation sample - a probe only
+    # counts if the answer does NOT survive without its own record, and
+    # 539 of 636 probes failed that check in one full-corpus run,
+    # overwhelmingly because the same boilerplate sentence exists in
+    # several other near-duplicate TAB records. A normalized-text dedup
+    # set, scoped to this whole call (not per-document), fixes both.
+    seen_normalized: set[str] = set()
     z = zipfile.ZipFile(RAW / "tab" / "echr_dev.zip")
     docs = json.loads(z.read(z.namelist()[0]))
     out = []
@@ -122,9 +137,13 @@ def tab_paragraphs(n_target, per_doc_cap=2):
             end = start + len(chunk)
             pos = end
             if 150 <= len(chunk) <= 600:
+                normalized = " ".join(chunk.split()).lower()
+                if normalized in seen_normalized:
+                    continue
                 inside = [m for m in ments if start <= m["start_offset"] and m["end_offset"] <= end]
                 if inside:
                     paras.append((start, chunk, inside))
+                    seen_normalized.add(normalized)
         for start, chunk, inside in paras[:per_doc_cap]:
             spans = []
             for m in inside:
